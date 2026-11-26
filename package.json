@@ -1,0 +1,36 @@
+{
+  "name": "dsh-pet-eyes",
+  "version": "0.1.0",
+  "private": true,
+  "description": "为 DeepSeek Harness 桌宠提供可选的屏幕观察能力",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./client": "./src/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "src/",
+    "preview/",
+    "native/bin/window-state.exe",
+    "native/bin/window-capture.exe"
+  ],
+  "scripts": {
+    "build:windows": "powershell.exe -NoProfile -File native/build.ps1",
+    "check": "node --check src/index.js && node --check src/pet-client.js && node --check src/preview-launcher.js && node --check src/client.js && node --check src/pet-menu.js && node --check src/look.js && node --check src/observe.js && node --check src/vision.js && node --check preview/main.cjs && node --check preview/preload.cjs && node --check preview/frame-change.js && node --check preview/renderer.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    }
+  }
+}

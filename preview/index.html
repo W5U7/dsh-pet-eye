@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>桌宠观察 · 窗口预览</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="frame-change.js" defer></script>
+  <script src="renderer.js" defer></script>
+</head>
+<body>
+  <header class="titlebar">
+    <div class="titlebar-brand">
+      <img src="assets/whale-glasses.png" width="25" height="25" alt="">
+      <span>桌宠观察</span>
+    </div>
+  </header>
+  <main class="preview-shell">
+    <header class="preview-header">
+      <h1>窗口预览</h1>
+      <div class="window-controls">
+        <label class="visually-hidden" for="target">选择窗口</label>
+        <div class="window-picker">
+          <select id="target" disabled></select>
+        </div>
+        <button class="control-button" id="refresh" type="button">刷新列表</button>
+        <button class="control-button control-primary" id="preview" type="button" disabled>预览</button>
+      </div>
+    </header>
+
+    <section class="preview-stage" aria-label="窗口画面">
+      <header class="stage-header">
+        <div class="stage-views" role="group" aria-label="图片视图">
+          <button id="show-preview" type="button" aria-controls="preview-viewport" aria-pressed="true">预览画面</button>
+          <button id="show-recent" type="button" aria-controls="recent-viewport" aria-pressed="false">最近观察图片</button>
+        </div>
+        <span id="frame-size" class="stage-meta"></span>
+        <time id="recent-frame-time" class="stage-meta" hidden></time>
+      </header>
+      <div class="stage-viewport" id="preview-viewport">
+        <canvas id="frame" width="0" height="0" hidden aria-label="选中窗口的预览"></canvas>
+        <div class="stage-status">
+          <div class="frame-mark" aria-hidden="true"></div>
+          <p id="status" role="status">正在读取窗口列表…</p>
+        </div>
+      </div>
+      <div class="stage-viewport" id="recent-viewport" hidden>
+        <img id="recent-frame" alt="最近一次发送给视觉模型的窗口截图" hidden>
+        <div class="stage-status">
+          <div class="frame-mark" aria-hidden="true"></div>
+          <p>尚未发送观察图片。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="look" aria-labelledby="look-heading">
+      <div class="look-details">
+        <h2 id="look-heading">桌宠观察</h2>
+        <p id="destination">请先在 DSH「桌宠观察」里配置视觉模型。</p>
+      </div>
+      <button class="control-button" id="observe" type="button" aria-pressed="false"
+        aria-describedby="observe-status" disabled>观察这个窗口</button>
+      <p id="observe-status" role="status">切到其他窗口时暂停，回到所选窗口后继续。</p>
+      <p class="look-hint">单次观察可用桌宠右键菜单「看一下」。</p>
+      <p id="look-status" role="status"></p>
+      <section class="recent-reply" aria-labelledby="recent-reply-heading">
+        <header class="recent-reply-header">
+          <h2 id="recent-reply-heading">最近回复</h2>
+          <span id="recent-reply-state" hidden></span>
+          <time id="recent-reply-time" class="stage-meta" hidden></time>
+        </header>
+        <p id="recent-reply-text" role="status">暂无回复。</p>
+      </section>
+    </section>
+  </main>
+  <dialog class="close-dialog" id="close-preview-dialog"
+    aria-labelledby="close-preview-title" aria-describedby="close-preview-description">
+    <form method="dialog">
+      <div class="close-dialog-copy">
+        <img src="assets/whale-glasses.png" width="38" height="38" alt="">
+        <div>
+          <h2 id="close-preview-title">关闭窗口预览？</h2>
+          <p id="close-preview-description">收进系统托盘会保留本次观察。关闭窗口会结束观察，下次需要重新选择窗口。</p>
+        </div>
+      </div>
+      <div class="close-dialog-actions">
+        <button class="control-button close-dialog-cancel" type="submit" value="cancel">取消</button>
+        <button class="control-button" type="submit" value="close">关闭窗口</button>
+        <button class="control-button control-primary" type="submit" value="minimize" autofocus>最小化到托盘</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
