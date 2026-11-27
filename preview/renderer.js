@@ -32,6 +32,7 @@ const pendingFrames = new Map()
 const windowListIntervalMs = 2500
 const supportsOpenPicker = CSS.supports('selector(select:open)')
 let latestFrameId = null
+let latestComparisonSession = null
 
 const messages = {
   closed: '窗口已关闭或被替换，请刷新后重新选择。',
@@ -53,6 +54,7 @@ function stopWatching(message = observeHint) {
   const current = watching
   if (!current) return
   watching = null
+  discardComparisonFrames(current.session)
   observeStatus.textContent = message
   updateControls()
   void window.windowPreview.stopObservation(current.session).catch(() => {})
@@ -77,7 +79,19 @@ function showFrameView(recent) {
 
 function clearRecent() {
   pendingFrames.clear()
+  resetRecentDisplay()
+}
+
+function discardComparisonFrames(session) {
+  for (const [frameId, frame] of pendingFrames) {
+    if (frame.comparisonSession === session) pendingFrames.delete(frameId)
+  }
+  if (latestComparisonSession === session) resetRecentDisplay()
+}
+
+function resetRecentDisplay() {
   latestFrameId = null
+  latestComparisonSession = null
   recentFrame.removeAttribute('src')
   recentFrame.hidden = true
   for (const time of [recentFrameTime, recentReplyTime]) {
@@ -91,12 +105,11 @@ function clearRecent() {
   recentReplyText.textContent = '暂无回复。'
 }
 
-function exportFrame(frame, frameId) {
-  const jpeg = frame.toDataURL('image/jpeg', 0.8)
-  pendingFrames.set(frameId, jpeg)
+function exportFrame({ frameId, jpeg, beforeJpeg }, comparisonSession = null) {
+  pendingFrames.set(frameId, { jpeg, comparisonSession })
   // The host can have one automatic frame and one manual frame in flight.
   if (pendingFrames.size > 2) pendingFrames.delete(pendingFrames.keys().next().value)
-  return { ok: true, frameId, jpeg, destination }
+  return { ok: true, frameId, jpeg, beforeJpeg, destination }
 }
 
 function clearSelection() {
@@ -203,14 +216,17 @@ async function captureFrame({ forPet = false, focus, watch, policy } = {}) {
       frame.getContext('2d').drawImage(bitmap, 0, 0)
 
       if (watch) {
-        const frameId = watch.changed(frame, policy)
-        return frameId ? exportFrame(frame, frameId) : { ok: true }
+        const sample = watch.changed(frame, policy)
+        if (!sample) return { ok: true }
+        return exportFrame(sample, sample.beforeJpeg ? watch.session : null)
       }
 
       canvas.hidden = false
       frameSize.textContent = canvas.width + ' × ' + canvas.height
       status.textContent = '已取得一帧。'
-      return forPet ? exportFrame(frame, crypto.randomUUID()) : { ok: true }
+      return forPet
+        ? exportFrame({ frameId: crypto.randomUUID(), jpeg: encodeFrameJpeg(frame) })
+        : { ok: true }
     }
     reason = result.reason
   } catch {
@@ -287,6 +303,7 @@ window.windowPreview.onObservation((event) => {
   watching.focus = event.focus
   if (event.state === 'stopped') {
     watching = null
+    discardComparisonFrames(event.session)
     if (event.reason === 'closed') {
       clearSelection()
       clearFrame()
@@ -345,11 +362,12 @@ window.windowPreview.onLookStatus((message) => { lookStatus.textContent = messag
 window.windowPreview.onObservationRecord((record) => {
   if (!selection || !record?.frameId || !Number.isFinite(record.at)) return
   if (record.state === 'sent') {
-    const jpeg = pendingFrames.get(record.frameId)
-    if (!jpeg) return
+    const frame = pendingFrames.get(record.frameId)
+    if (!frame) return
     pendingFrames.delete(record.frameId)
     latestFrameId = record.frameId
-    recentFrame.src = jpeg
+    latestComparisonSession = frame.comparisonSession
+    recentFrame.src = frame.jpeg
     recentFrame.hidden = false
     displayTime(recentFrameTime, record.at)
     recentFrameTime.hidden = recentViewport.hidden

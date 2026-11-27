@@ -20,6 +20,19 @@ function visiblyDifferent(before, after) {
   return false
 }
 
+function encodeFrameJpeg(frame, compareFrames = false) {
+  const jpeg = frame.toDataURL('image/jpeg', 0.8)
+  if (!compareFrames || jpeg.length <= 1_250_000) return jpeg
+
+  // Keep comparison frames within the same image limit used by the host.
+  const resized = document.createElement('canvas')
+  const scale = Math.min(1, 960 / Math.max(frame.width, frame.height))
+  resized.width = Math.max(1, Math.round(frame.width * scale))
+  resized.height = Math.max(1, Math.round(frame.height * scale))
+  resized.getContext('2d').drawImage(frame, 0, 0, resized.width, resized.height)
+  return resized.toDataURL('image/jpeg', 0.65)
+}
+
 function createFrameTracker() {
   const thumbnail = document.createElement('canvas')
   thumbnail.width = signatureWidth
@@ -27,21 +40,29 @@ function createFrameTracker() {
   const context = thumbnail.getContext('2d', { willReadFrequently: true })
   let baseline = null
   let exported = null
+  let comparing = false
 
-  return (frame, { sendImage, sentFrame } = {}) => {
+  return (frame, { sendImage, sentFrame, compareFrames = false } = {}) => {
+    if (comparing !== compareFrames) {
+      comparing = compareFrames
+      baseline = null
+      exported = null
+    }
     if (exported && exported.id === sentFrame) {
-      baseline = exported.image
+      baseline = exported
       exported = null
     }
     context.drawImage(frame, 0, 0, signatureWidth, signatureHeight)
     const image = context.getImageData(0, 0, signatureWidth, signatureHeight).data
     if (!baseline) {
-      baseline = image
+      baseline = { image, jpeg: compareFrames ? encodeFrameJpeg(frame, true) : undefined }
       return null
     }
-    if (!sendImage || !visiblyDifferent(baseline, image)) return null
+    if (!sendImage || !visiblyDifferent(baseline.image, image)) return null
+    const frameId = crypto.randomUUID()
+    const jpeg = encodeFrameJpeg(frame, compareFrames)
     // Advance the baseline only after the host actually starts a request.
-    exported = { id: crypto.randomUUID(), image }
-    return exported.id
+    exported = { id: frameId, image, jpeg: compareFrames ? jpeg : undefined }
+    return { frameId, jpeg, beforeJpeg: baseline.jpeg }
   }
 }

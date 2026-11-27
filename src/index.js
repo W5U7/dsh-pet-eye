@@ -54,10 +54,12 @@ export function apply(ctx, config = {}) {
   const { credentials } = ctx
   let stopMenu = null
   let requestIntervalMs = defaultRequestIntervalMs
+  let compareFrames = false
   const loadObservationSettings = Promise.resolve().then(() => credentials.readRecord(observationSlot))
     .then((record) => {
-      const saved = record?.kind === 'grant' ? record.payload?.requestIntervalMs : null
-      if (requestIntervalsMs.includes(saved)) requestIntervalMs = saved
+      const saved = record?.kind === 'grant' ? record.payload : null
+      if (requestIntervalsMs.includes(saved?.requestIntervalMs)) requestIntervalMs = saved.requestIntervalMs
+      compareFrames = saved?.compareFrames === true
     }).catch(() => {})
   const resolve = () => resolveVision(ctx)
   const preview = createPreviewLauncher({
@@ -73,6 +75,7 @@ export function apply(ctx, config = {}) {
     manualActive: look.isActive,
     enabled: () => Boolean(stopMenu),
     getRequestIntervalMs: () => requestIntervalMs,
+    getCompareFrames: () => compareFrames,
   })
 
   function setObservation(enabled) {
@@ -124,26 +127,35 @@ export function apply(ctx, config = {}) {
             if (!allowOnly(request, response, ['GET', 'POST'])) return
             if (request.method === 'POST') {
               const settings = await readSettingsBody(request)
-              if (typeof settings?.enabled === 'boolean' && settings.requestIntervalMs === undefined) {
+              const interval = settings?.requestIntervalMs
+              const comparison = settings?.compareFrames
+              if (typeof settings?.enabled === 'boolean' && interval === undefined && comparison === undefined) {
                 if (settings.enabled && process.platform !== 'win32') {
                   return sendJson(response, 503, { error: 'windows-required' })
                 }
                 setObservation(settings.enabled)
-              } else if (settings?.enabled === undefined && requestIntervalsMs.includes(settings?.requestIntervalMs)) {
+              } else {
+                const preference = interval === undefined && typeof comparison === 'boolean'
+                  ? { compareFrames: comparison }
+                  : comparison === undefined && requestIntervalsMs.includes(interval) ? { requestIntervalMs: interval } : null
+                if (settings?.enabled !== undefined || !preference) {
+                  return sendJson(response, 400, { error: 'invalid-observation-settings' })
+                }
                 await loadObservationSettings
-                const interval = settings.requestIntervalMs
                 await credentials.modifyRecord(observationSlot, (current) => ({
                   kind: 'grant',
-                  payload: { ...(current?.kind === 'grant' ? current.payload : {}), requestIntervalMs: interval },
+                  payload: { ...(current?.kind === 'grant' ? current.payload : {}), ...preference },
                 }))
-                requestIntervalMs = interval
-              } else {
-                return sendJson(response, 400, { error: 'invalid-observation-settings' })
+                if (interval !== undefined) requestIntervalMs = interval
+                if (comparison !== undefined && comparison !== compareFrames) {
+                  compareFrames = comparison
+                  observer.cancelPending()
+                }
               }
             }
             await loadObservationSettings
             return sendJson(response, 200, {
-              ok: true, enabled: Boolean(stopMenu), requestIntervalMs, requestIntervalsMs, defaultRequestIntervalMs,
+              ok: true, enabled: Boolean(stopMenu), compareFrames, requestIntervalMs, requestIntervalsMs, defaultRequestIntervalMs,
             })
           }
 
@@ -167,6 +179,7 @@ export function apply(ctx, config = {}) {
           const result = await saveVision(credentials, await readSettingsBody(request))
           if (!result.ok) return sendJson(response, 400, result)
           look.cancel()
+          observer.cancelPending()
           const settings = await describeVision(ctx)
           void preview.configure(visionDestination(settings))
           return sendJson(response, 200, { ok: true, settings })
