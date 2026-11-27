@@ -269,7 +269,6 @@ const ready = app.whenReady().then(() => {
     },
   })
   previewWindow.on('close', confirmPreviewClose)
-  previewWindow.on('minimize', minimizePreviewToTray)
   const updateTitleBar = () => previewWindow.setTitleBarOverlay(titleBarOptions())
   nativeTheme.on('updated', updateTitleBar)
   previewWindow.once('closed', () => nativeTheme.off('updated', updateTitleBar))
