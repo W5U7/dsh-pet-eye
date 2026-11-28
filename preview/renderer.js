@@ -9,6 +9,13 @@ const lookStatus = document.querySelector('#look-status')
 const observeButton = document.querySelector('#observe')
 const observeStatus = document.querySelector('#observe-status')
 const closePreviewDialog = document.querySelector('#close-preview-dialog')
+const targetDialog = document.querySelector('#target-dialog')
+const targetForm = document.querySelector('#target-form')
+const targetChoice = document.querySelector('#target-choice')
+const targetChoiceStatus = document.querySelector('#target-choice-status')
+const targetConfirm = document.querySelector('#target-confirm')
+const targetRefresh = document.querySelector('#target-refresh')
+const targetCancel = document.querySelector('#target-cancel')
 const previewView = document.querySelector('#show-preview')
 const recentView = document.querySelector('#show-recent')
 const previewViewport = document.querySelector('#preview-viewport')
@@ -39,6 +46,8 @@ const messages = {
   minimized: '窗口已最小化，请恢复后再预览。',
   'capture-unavailable': '未能无边框采集这个窗口，请重试或选择其他窗口。',
   unavailable: '未能取得窗口画面，请重试。',
+  ambiguous: '需要重新确认。有多个符合条件的窗口。',
+  'confirmation-required': '需要重新确认。请选择要观察的窗口。',
 }
 
 let busy = false
@@ -47,17 +56,32 @@ let revision = 0
 let destination = null
 let selection = null
 let watching = null
+let restoreVersion = 0
+let restorePending = false
+let targetPickerVersion = 0
+let targetPickerBusy = false
 
 const observeHint = '切到其他窗口时暂停，回到所选窗口后继续。'
 
-function stopWatching(message = observeHint) {
+function stopWatching(message = observeHint, reason) {
   const current = watching
   if (!current) return
   watching = null
   discardComparisonFrames(current.session)
   observeStatus.textContent = message
   updateControls()
-  void window.windowPreview.stopObservation(current.session).catch(() => {})
+  return window.windowPreview.stopObservation(current.session, reason).catch(() => ({ ok: false, reason: 'unavailable' }))
+}
+
+function cancelRestore() {
+  restoreVersion++
+  restorePending = false
+  if (!watching) observeStatus.textContent = observeHint
+  updateControls()
+}
+
+function saveObservationPreference(preference) {
+  void window.windowPreview.saveObservationPreference(preference).catch(() => {})
 }
 
 function displayTime(element, timestamp) {
@@ -130,9 +154,10 @@ function clearFrame() {
 function updateControls() {
   refresh.disabled = busy || listing
   preview.disabled = busy || !selection?.owner
-  observeButton.disabled = !watching && (busy || !selection?.owner || !destination)
-  observeButton.textContent = watching ? '停止观察' : '观察这个窗口'
-  observeButton.setAttribute('aria-pressed', String(Boolean(watching)))
+  const observing = Boolean(watching) || restorePending
+  observeButton.disabled = !observing && (busy || !selection?.owner || !destination)
+  observeButton.textContent = observing ? '停止观察' : '观察这个窗口'
+  observeButton.setAttribute('aria-pressed', String(observing))
 }
 
 function describeSelection() {
@@ -141,7 +166,21 @@ function describeSelection() {
 
 function canRefreshAutomatically() {
   const pickerOpen = supportsOpenPicker ? target.matches(':open') : document.activeElement === target
-  return document.hasFocus() && !pickerOpen
+  return document.hasFocus() && !pickerOpen && !targetDialog.open
+}
+
+function windowOptions(windows) {
+  const totals = new Map()
+  for (const { title } of windows) totals.set(title, (totals.get(title) ?? 0) + 1)
+  const seen = new Map()
+  const options = [new Option('请选择窗口', '')]
+  for (const { title, id } of windows) {
+    const ordinal = (seen.get(title) ?? 0) + 1
+    seen.set(title, ordinal)
+    const label = totals.get(title) > 1 ? title + '（窗口 ' + ordinal + '）' : title
+    options.push(new Option(label, id))
+  }
+  return options
 }
 
 async function loadWindows(automatic = false) {
@@ -154,21 +193,12 @@ async function loadWindows(automatic = false) {
     if (selection !== current || (automatic && !canRefreshAutomatically())) return
     if (!result.ok) throw new Error('Window list unavailable')
 
-    const totals = new Map()
-    for (const { title } of result.windows) totals.set(title, (totals.get(title) ?? 0) + 1)
-    const seen = new Map()
-    const options = [new Option('请选择窗口', '')]
-    for (const { title, id } of result.windows) {
-      const ordinal = (seen.get(title) ?? 0) + 1
-      seen.set(title, ordinal)
-      const label = totals.get(title) > 1 ? title + '（窗口 ' + ordinal + '）' : title
-      options.push(new Option(label, id))
-    }
+    const options = windowOptions(result.windows)
 
     const removed = current && !options.some((option) => option.value === current.id)
     if (removed) {
       revision++
-      stopWatching(messages.closed)
+      stopWatching(messages.closed, 'closed')
       clearSelection()
       clearFrame()
     }
@@ -244,7 +274,7 @@ async function captureFrame({ forPet = false, focus, watch, policy } = {}) {
     status.textContent = messages[reason] || messages.unavailable
   }
   if (reason === 'closed') {
-    stopWatching(messages.closed)
+    stopWatching(messages.closed, 'closed')
     clearSelection()
     updateControls()
   } else if (watch && reason === 'capture-unavailable') {
@@ -255,6 +285,8 @@ async function captureFrame({ forPet = false, focus, watch, policy } = {}) {
 
 target.addEventListener('change', () => {
   revision++
+  cancelRestore()
+  saveObservationPreference({ target: null, observing: false })
   stopWatching()
   clearRecent()
   const id = target.value
@@ -266,9 +298,15 @@ target.addEventListener('change', () => {
   if (!selection) return
 
   const current = selection
-  current.checked = window.windowPreview.authorize(id).then((result) => {
-    if (result.ok) current.owner = result.owner
-    if (selection === current) updateControls()
+  current.checked = window.windowPreview.authorize(id, true).then((result) => {
+    if (selection === current) {
+      if (result.ok) {
+        current.owner = result.owner
+        current.target = result.target
+        saveObservationPreference({ target: result.target ?? null })
+      }
+      updateControls()
+    }
     return result
   }).catch(() => ({ ok: false, reason: 'unavailable' }))
 })
@@ -280,23 +318,113 @@ preview.addEventListener('click', () => {
 previewView.addEventListener('click', () => showFrameView(false))
 recentView.addEventListener('click', () => showFrameView(true))
 
-observeButton.addEventListener('click', async () => {
-  if (watching) {
-    stopWatching('已停止观察。')
-    return
-  }
-  if (!selection?.owner || !destination) return
+async function startWatching(restoring = false) {
+  if (watching) return { ok: true }
+  if (!selection?.owner) return { ok: false, reason: 'selection-required' }
+  if (!destination) return { ok: false, reason: 'vision-required' }
+
+  if (!restoring) cancelRestore()
   const current = { session: crypto.randomUUID(), focus: null, changed: createFrameTracker() }
+  restorePending = false
   watching = current
   observeStatus.textContent = '回到所选窗口后开始观察。'
   updateControls()
-  try {
-    const result = await window.windowPreview.observe(current.session, selection.id, selection.owner)
-    if (watching === current && !result.ok) stopWatching(messages[result.reason] || messages.unavailable)
-  } catch {
-    if (watching === current) stopWatching('暂时无法启动连续观察。')
+  const result = await window.windowPreview.observe(current.session, selection.id, selection.owner, selection.target)
+    .catch(() => ({ ok: false, reason: 'unavailable' }))
+  if (watching === current) {
+    if (!result.ok) {
+      void stopWatching(messages[result.reason] || messages.unavailable)
+    } else if (!restoring) {
+      saveObservationPreference({ observing: true })
+    }
+  }
+  return result
+}
+
+function stopByUser() {
+  cancelRestore()
+  const result = stopWatching('已停止观察。')
+  observeStatus.textContent = '已停止观察。'
+  return result
+}
+
+observeButton.addEventListener('click', () => {
+  if (watching || restorePending) {
+    saveObservationPreference({ observing: false })
+    void stopByUser()
+  } else {
+    void startWatching()
   }
 })
+
+window.controlObservation = async (action) => {
+  if (action === 'start') {
+    const result = await startWatching()
+    if (!result.ok) return result
+  } else if (action === 'stop') {
+    const result = await stopByUser()
+    if (result && !result.ok) return result
+  } else if (action !== 'status') {
+    return { ok: false, reason: 'unavailable' }
+  }
+
+  const current = selection
+  if (!watching && current?.owner && action === 'status') {
+    const result = await window.windowPreview.authorize(current.id).catch(() => null)
+    if (selection === current && !watching && (result?.reason === 'closed' || (result?.ok && result.owner !== current.owner))) {
+      revision++
+      clearSelection()
+      clearFrame()
+      status.textContent = messages.closed
+      updateControls()
+      return { ok: false, reason: 'closed' }
+    }
+  }
+  return observationStatus()
+}
+
+function observationStatus() {
+  const title = selection?.owner ? target.selectedOptions[0]?.text.replace(/\s+/g, ' ').trim().slice(0, 80) : null
+  const state = watching ? (watching.focus ? 'active' : 'paused') : selection?.owner ? 'idle' : 'unselected'
+  return { ok: true, state, title }
+}
+
+window.restoreObservation = async (remembered, next, wait) => {
+  if (watching) return observationStatus()
+  window.setVisionDestination(next)
+  const version = restoreVersion
+  const current = selection
+  const result = await window.windowPreview.matchTarget(remembered)
+    .catch(() => ({ ok: false, reason: 'unavailable' }))
+  if (version !== restoreVersion || selection !== current || watching) return { ok: false, reason: 'paused' }
+  if (!result.ok) {
+    if (wait) {
+      restorePending = true
+      observeStatus.textContent = messages[result.reason] || '等待目标窗口…'
+      updateControls()
+    }
+    return result
+  }
+
+  selectAuthorizedWindow(result)
+  const started = await startWatching(true)
+  return started.ok ? observationStatus() : started
+}
+
+function selectAuthorizedWindow(result) {
+  revision++
+  clearRecent()
+  clearFrame()
+  lookStatus.textContent = ''
+  if (!Array.from(target.options).some((option) => option.value === result.id)) {
+    target.replaceChildren(...target.options, new Option(result.title, result.id))
+  }
+  target.disabled = false
+  target.value = result.id
+  selection = { id: result.id, owner: result.owner, target: result.target, checked: Promise.resolve(result) }
+  describeSelection()
+  updateControls()
+}
 
 window.windowPreview.onObservation((event) => {
   if (event.session !== watching?.session) return
@@ -304,10 +432,10 @@ window.windowPreview.onObservation((event) => {
   if (event.state === 'stopped') {
     watching = null
     discardComparisonFrames(event.session)
-    if (event.reason === 'closed') {
+    if (event.reason === 'closed' || event.reason === 'confirmation-required') {
       clearSelection()
       clearFrame()
-      status.textContent = messages.closed
+      status.textContent = messages[event.reason]
     }
     observeStatus.textContent = messages[event.reason] || '已停止观察。'
     updateControls()
@@ -326,6 +454,8 @@ window.captureForObservation = (focus, policy) => {
 window.setVisionDestination = (next) => {
   if (destination?.endpoint === next?.endpoint && destination?.model === next?.model) return
   revision++
+  cancelRestore()
+  if (destination && watching) saveObservationPreference({ observing: false })
   clearSelection()
   clearFrame()
   describeSelection()
@@ -348,8 +478,86 @@ window.captureForPet = async (next) => {
   return captureFrame({ forPet: true })
 }
 
+function updateTargetPicker() {
+  targetChoice.disabled = targetPickerBusy || targetChoice.options.length < 2
+  targetConfirm.disabled = targetPickerBusy || !targetChoice.value || !destination
+  targetRefresh.disabled = targetPickerBusy
+}
+
+async function loadTargetPicker() {
+  const version = targetPickerVersion
+  targetPickerBusy = true
+  targetChoiceStatus.textContent = '正在读取窗口…'
+  targetChoice.replaceChildren(new Option('请选择窗口', ''))
+  updateTargetPicker()
+  const result = await window.windowPreview.list(selection?.id, selection?.owner).catch(() => null)
+  if (version !== targetPickerVersion || !targetDialog.open) return
+
+  targetPickerBusy = false
+  if (!result?.ok) {
+    targetChoiceStatus.textContent = '无法读取窗口列表，请刷新重试。'
+  } else {
+    targetChoice.replaceChildren(...windowOptions(result.windows))
+    targetChoiceStatus.textContent = !result.windows.length ? '没有可选窗口。'
+      : !destination ? '请先在 DSH 设置视觉模型。' : ''
+  }
+  updateTargetPicker()
+  if (!targetChoice.disabled) targetChoice.focus()
+}
+
+window.openTargetPicker = () => {
+  if (targetDialog.open || closePreviewDialog.open) return
+  targetPickerVersion++
+  targetDialog.showModal()
+  void loadTargetPicker()
+}
+
+targetChoice.addEventListener('change', updateTargetPicker)
+targetRefresh.addEventListener('click', () => { void loadTargetPicker() })
+targetCancel.addEventListener('click', () => targetDialog.close())
+targetDialog.addEventListener('close', () => {
+  targetPickerVersion++
+  targetPickerBusy = false
+})
+targetForm.addEventListener('submit', async (event) => {
+  event.preventDefault()
+  if (targetConfirm.disabled) return
+  const version = targetPickerVersion
+  const id = targetChoice.value
+  const title = targetChoice.selectedOptions[0].text
+  targetPickerBusy = true
+  updateTargetPicker()
+  const result = await window.windowPreview.authorize(id, true).catch(() => null)
+  if (version !== targetPickerVersion || !targetDialog.open) return
+
+  if (!result?.ok || !destination) {
+    targetPickerBusy = false
+    targetChoiceStatus.textContent = !destination ? '请先在 DSH 设置视觉模型。'
+      : messages[result?.reason] || '无法选择这个窗口，请刷新后重试。'
+    updateTargetPicker()
+    return
+  }
+
+  cancelRestore()
+  saveObservationPreference({ target: result.target ?? null, observing: false })
+  const stopped = stopWatching()
+  selectAuthorizedWindow({ ...result, id, title })
+  await stopped
+  if (version !== targetPickerVersion || !targetDialog.open) return
+  const started = await startWatching()
+  if (version !== targetPickerVersion || !targetDialog.open) return
+  if (started.ok) {
+    targetDialog.close()
+  } else {
+    targetPickerBusy = false
+    targetChoiceStatus.textContent = messages[started.reason] || '暂时无法开始观察。'
+    updateTargetPicker()
+  }
+})
+
 window.windowPreview.onCloseRequest(() => {
   if (closePreviewDialog.open) return
+  if (targetDialog.open) targetDialog.close()
   closePreviewDialog.returnValue = 'cancel'
   closePreviewDialog.showModal()
 })

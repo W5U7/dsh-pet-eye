@@ -21,7 +21,7 @@ function isFile(path) {
   }
 }
 
-export function createPreviewLauncher({ onClose = () => {}, onObservation = () => {} } = {}) {
+export function createPreviewLauncher({ onClose = () => {}, onObservation = () => {}, onPreference = () => {} } = {}) {
   let child = null
   let starting = null
   let channel = null
@@ -60,6 +60,10 @@ export function createPreviewLauncher({ onClose = () => {}, onObservation = () =
               if (channel === peer && ['active', 'paused', 'stopped'].includes(reply.state)
                 && typeof reply.session === 'string'
                 && (reply.state !== 'active' || typeof reply.focus === 'string')) onObservation(reply)
+              return
+            }
+            if (reply?.event === 'observation-preference') {
+              if (channel === peer) onPreference(reply)
               return
             }
             pending.get(reply?.id)?.(reply.result ?? unavailable)
@@ -218,9 +222,15 @@ export function createPreviewLauncher({ onClose = () => {}, onObservation = () =
       dismiss()
     },
     capture: (destination, signal) => command('capture', { destination }, signal),
+    restoreObservation: (target, destination, wait, signal) =>
+      command('observe-restore', { target, destination, wait }, signal, true),
+    controlObservation: (action, signal) => channel
+      ? command('observe-control', { action }, signal)
+      : Promise.resolve({ ok: true, state: 'unselected' }),
     sampleObservation: (focus, policy, signal) => command('observe-sample', { focus, policy }, signal),
     confirmObservation: (focus, signal) => command('observe-confirm', { focus }, signal),
     configure: (destination, reveal = false) => command('configure', { destination, reveal }, undefined, reveal),
+    chooseTarget: (destination, signal) => command('choose-target', { destination }, signal, true),
     notify: (message, reveal) => command('notify', { message, reveal }),
   }
 }

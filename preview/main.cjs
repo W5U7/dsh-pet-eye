@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto')
 const { createInterface } = require('node:readline')
 const { createConnection } = require('node:net')
 const { promisify } = require('node:util')
+const { matchWorkspace, workspaceInTitle, workspaceProduct } = require('./workspace-target.cjs')
 const { app, BrowserWindow, Menu, Tray, desktopCapturer, ipcMain, nativeTheme, session } = require('electron')
 
 const execFileAsync = promisify(execFile)
@@ -51,6 +52,72 @@ async function windowState(id) {
   }
 }
 
+async function windowIdentity(id) {
+  const match = sourceIdPattern.exec(id)
+  if (!match) return null
+  try {
+    const { stdout } = await execFileAsync(stateExecutable, ['--identify', match[1]], {
+      timeout: 1500,
+      windowsHide: true,
+    })
+    const [owner, path, windowClass, title] = stdout.trim().split('\t')
+    if (!/^\d+:\d+$/.test(owner) || !path || !windowClass || !title) return null
+    return {
+      owner,
+      path: Buffer.from(path, 'base64').toString('utf8'),
+      windowClass: Buffer.from(windowClass, 'base64').toString('utf8'),
+      title: Buffer.from(title, 'base64').toString('utf8'),
+    }
+  } catch {
+    return null
+  }
+}
+
+async function matchRememberedWindow(target) {
+  const product = workspaceProduct(target.path)
+  const { stdout } = await execFileAsync(stateExecutable, [
+    '--matches', target.title, target.path, target.windowClass, product ? 'workspace' : 'app',
+  ], { timeout: 1500, windowsHide: true })
+  const matches = stdout.trim().split(/\r?\n/).filter(Boolean)
+
+  let handle
+  let owner
+  if (product) {
+    const match = matchWorkspace(target.title, product, matches)
+    if (match.reason) return failure(match.reason)
+    handle = match.handle
+    owner = match.owner
+  } else {
+    if (matches.includes('unknown') || matches.length > 1) return failure('ambiguous')
+    if (!matches.length) return failure('waiting')
+    const [windowHandle, windowOwner] = matches[0].split('\t')
+    handle = windowHandle
+    owner = windowOwner
+  }
+
+  const sources = await windowSources()
+  const match = sources.find((source) => sourceIdPattern.exec(source.id)?.[1] === handle)
+  if (!match || !owner) return failure('waiting')
+
+  const status = await windowState(match.id)
+  if (status.state !== 'ready' || status.owner !== owner) return failure('waiting')
+  listed.set(match.id, match.name)
+  return { ok: true, id: match.id, owner, title: match.name, target }
+}
+
+function workspaceFor(target) {
+  const product = target && workspaceProduct(target.path)
+  const name = product && workspaceInTitle(target.title, product).workspace
+  return name ? { name, product, path: target.path, windowClass: target.windowClass } : null
+}
+
+function matchesWorkspace(identity, owner, workspace) {
+  return identity?.owner === owner
+    && identity.windowClass === workspace.windowClass
+    && identity.path.toLowerCase() === workspace.path.toLowerCase()
+    && workspaceInTitle(identity.title, workspace.product).workspace === workspace.name
+}
+
 function failure(reason) {
   return { ok: false, reason }
 }
@@ -76,6 +143,18 @@ function publishObservation(current, state, reason) {
   }
 }
 
+function publishPreference(preference, flushed) {
+  if (!controlSocket || controlSocket.destroyed) {
+    flushed?.()
+    return
+  }
+  controlSocket.write(JSON.stringify({ event: 'observation-preference', ...preference }) + '\n', flushed)
+}
+
+function quitPreview() {
+  publishPreference({ observing: false }, () => app.quit())
+}
+
 function stopObservation(current, reason) {
   if (!current || observation !== current) return
   observation = null
@@ -88,11 +167,11 @@ function hasFocusToken(focus, id, owner) {
   return !!focus && observation?.focus === focus && observation.id === id && observation.owner === owner
 }
 
-async function startObservation(sessionId, id, owner) {
+async function startObservation(sessionId, id, owner, target) {
   const match = sourceIdPattern.exec(id)
   if (!match || !listed.has(id) || !owner || typeof sessionId !== 'string') return failure('closed')
   stopObservation(observation)
-  const current = { session: sessionId, id, owner, focus: null }
+  const current = { session: sessionId, id, owner, focus: null, workspace: workspaceFor(target) }
   observation = current
   const status = await windowState(id)
   if (observation !== current) return failure('paused')
@@ -102,16 +181,42 @@ async function startObservation(sessionId, id, owner) {
     return failure(reason)
   }
 
-  const watcher = spawn(stateExecutable, ['--watch', match[1]], {
+  if (current.workspace) {
+    const identity = await windowIdentity(id)
+    if (observation !== current) return failure('paused')
+    if (!matchesWorkspace(identity, owner, current.workspace)) {
+      stopObservation(current, 'confirmation-required')
+      return failure('confirmation-required')
+    }
+  }
+
+  const watcher = spawn(stateExecutable, ['--watch', match[1], owner], {
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'ignore'],
   })
   current.watcher = watcher
   watcher.stdin.on('error', () => {})
   const lines = createInterface({ input: watcher.stdout, crlfDelay: Infinity })
+  let checkingWatcher = false
+  async function watcherUnavailable() {
+    if (observation !== current || checkingWatcher) return
+    checkingWatcher = true
+    if (current.focus) {
+      current.focus = null
+      publishObservation(current, 'paused')
+    }
+    const latest = await windowState(id)
+    const closed = latest.state === 'closed' || (latest.owner && latest.owner !== owner)
+    stopObservation(current, closed ? 'closed' : 'unavailable')
+  }
+
   publishObservation(current, 'paused')
   lines.on('line', (state) => {
-    if (observation !== current) return
+    if (observation !== current || checkingWatcher) return
+    if (state === 'unavailable') {
+      void watcherUnavailable()
+      return
+    }
     if (state !== 'foreground' && state !== 'background') {
       stopObservation(current, state)
       return
@@ -121,10 +226,10 @@ async function startObservation(sessionId, id, owner) {
     current.focus = foreground ? randomUUID() : null
     publishObservation(current, foreground ? 'active' : 'paused')
   })
-  watcher.on('error', () => stopObservation(current, 'unavailable'))
+  watcher.on('error', watcherUnavailable)
   watcher.on('close', () => {
     lines.close()
-    stopObservation(current, 'unavailable')
+    void watcherUnavailable()
   })
   return { ok: true }
 }
@@ -152,7 +257,7 @@ function minimizePreviewToTray() {
       previewTray.setContextMenu(Menu.buildFromTemplate([
         { label: '打开窗口预览', click: showPreview },
         { type: 'separator' },
-        { label: '关闭并停止观察', click: () => app.quit() },
+        { label: '关闭并停止观察', click: quitPreview },
       ]))
     } catch (error) {
       destroyPreviewTray()
@@ -204,23 +309,37 @@ const ready = app.whenReady().then(() => {
     }
   })
 
-  registerIpc('eyes:authorize', async (id) => {
-    if (!listed.has(id)) return failure('closed')
+  registerIpc('eyes:authorize', async (id, remember = false) => {
+    const title = listed.get(id)?.trim()
+    if (!title) return failure('closed')
     const status = await windowState(id)
-    return status.state === 'ready' ? { ok: true, owner: status.owner } : failure(status.state)
+    if (status.state !== 'ready') return failure(status.state)
+    if (!remember) return { ok: true, owner: status.owner }
+
+    const identity = await windowIdentity(id)
+    const target = identity?.owner === status.owner ? {
+      title: identity.title, path: identity.path, windowClass: identity.windowClass,
+    } : null
+    return { ok: true, owner: status.owner, target }
+  })
+  registerIpc('eyes:match-target', (target) =>
+    matchRememberedWindow(target).catch(() => failure('unavailable')))
+  registerIpc('eyes:observation-preference', (preference) => {
+    publishPreference(preference)
+    return { ok: true }
   })
 
   registerIpc('eyes:preview-close-choice', (choice) => {
     if (!closePromptOpen || !['cancel', 'minimize', 'close'].includes(choice)) return failure('unavailable')
     closePromptOpen = false
     if (choice === 'minimize') return minimizePreviewToTray()
-    if (choice === 'close') app.quit()
+    if (choice === 'close') quitPreview()
     return { ok: true }
   })
 
   registerIpc('eyes:observe', startObservation)
-  registerIpc('eyes:stop-observation', (sessionId) => {
-    if (observation?.session === sessionId) stopObservation(observation)
+  registerIpc('eyes:stop-observation', (sessionId, reason) => {
+    if (observation?.session === sessionId) stopObservation(observation, reason === 'closed' ? reason : undefined)
     return { ok: true }
   })
 
@@ -298,10 +417,22 @@ async function handleControl(command) {
       await contents.executeJavaScript('window.setVisionDestination(' + JSON.stringify(command.destination) + ')')
       if (command.reveal) showPreview()
       return { ok: true }
+    case 'choose-target':
+      await contents.executeJavaScript('window.setVisionDestination(' + JSON.stringify(command.destination) + ')')
+      showPreview()
+      await contents.executeJavaScript('window.openTargetPicker()')
+      return { ok: true }
     case 'capture':
       return contents.executeJavaScript(
         'window.captureForPet(' + JSON.stringify(command.destination) + ')',
       )
+    case 'observe-restore':
+      return contents.executeJavaScript(
+        'window.restoreObservation(' + JSON.stringify(command.target) + ',' + JSON.stringify(command.destination)
+          + ',' + Boolean(command.wait) + ')',
+      )
+    case 'observe-control':
+      return contents.executeJavaScript('window.controlObservation(' + JSON.stringify(command.action) + ')')
     case 'observe-sample':
       if (!command.focus || command.focus !== observation?.focus) return failure('paused')
       return contents.executeJavaScript(
@@ -312,8 +443,18 @@ async function handleControl(command) {
       const current = observation
       if (!command.focus || command.focus !== current?.focus) return failure('paused')
       const status = await windowState(current.id)
-      return status.foreground && status.owner === current.owner && hasFocusToken(command.focus, current.id, current.owner)
-        ? { ok: true } : failure('paused')
+      if (!status.foreground || status.owner !== current.owner || !hasFocusToken(command.focus, current.id, current.owner)) {
+        return failure('paused')
+      }
+      if (current.workspace) {
+        const identity = await windowIdentity(current.id)
+        if (!hasFocusToken(command.focus, current.id, current.owner)) return failure('paused')
+        if (!matchesWorkspace(identity, current.owner, current.workspace)) {
+          stopObservation(current, 'confirmation-required')
+          return failure('confirmation-required')
+        }
+      }
+      return { ok: true }
     }
     case 'observation-record':
       contents.send('eyes:observation-record', command.record)
