@@ -104,6 +104,8 @@ export function apply(ctx, config = {}) {
   let restoreAttempt = null
   let restoreState = null
   let observationSession = null
+  let pendingStop = null
+  let stopVersion = 0
   let pendingWrite = Promise.resolve()
   const preferences = {
     enabled: false, observing: false, target: null, confirmationRequired: false,
@@ -128,7 +130,8 @@ export function apply(ctx, config = {}) {
     },
     onObservation: updateObservation,
     onPreference: (event) => {
-      if (!stopMenu || disposed) return
+      if (!stopMenu || disposed || pendingStop) return
+      if (event.observing === true && (!event.session || event.session !== observationSession)) return
       void rememberObservation(event).catch(() => preview.notify('无法保存观察状态，请重试。'))
     },
   })
@@ -228,8 +231,8 @@ export function apply(ctx, config = {}) {
   }
 
   function updateObservation(event) {
+    if (!stopMenu || pendingStop) return
     observer.update(event)
-    if (!stopMenu) return
     if (event.state !== 'stopped') {
       observationSession = event.session
       restoreState = null
@@ -257,8 +260,28 @@ export function apply(ctx, config = {}) {
     return restoreState && { ok: true, state: restoreState, title: preferences.target?.title }
   }
 
+  async function stopFromMenu(signal) {
+    stopVersion++
+    const stopping = preview.controlObservation('stop', signal)
+    pendingStop = stopping
+    observationSession = null
+    observer.stop()
+    try {
+      const result = await stopping
+      if (!result.ok && pendingStop === stopping && !signal.aborted) preview.dismiss()
+      return result
+    } finally {
+      if (pendingStop === stopping) pendingStop = null
+    }
+  }
+
   async function runMenu(label, id, session, signal) {
     const action = observationActions.get(label)
+    const version = stopVersion
+    if (action === 'start' || action === 'choose') {
+      while (pendingStop) await pendingStop
+      if (session !== stopMenu || version !== stopVersion) return
+    }
     if (action === 'look') {
       return preferences.confirmationRequired ? pet.say(id, confirmationMessage, signal) : look.run(id)
     }
@@ -266,7 +289,7 @@ export function apply(ctx, config = {}) {
     let message
     if (action === 'choose') {
       const destination = visionDestination(await describeVision(ctx))
-      if (session !== stopMenu) return
+      if (session !== stopMenu || version !== stopVersion) return
       if ((await preview.chooseTarget(destination, signal)).ok) return
       message = '暂时无法打开窗口选择，请重试。'
     } else if (action === 'preview') {
@@ -277,7 +300,7 @@ export function apply(ctx, config = {}) {
       if (action === 'stop') {
         const saving = rememberObservation({ observing: false })
         try {
-          const [stopped] = await Promise.all([preview.controlObservation(action, signal), saving])
+          const [stopped] = await Promise.all([stopFromMenu(signal), saving])
           result = stopped
         } catch {
           if (session === stopMenu) await pet.say(id, '已停止观察，但保存失败，请再试一次。', signal)
@@ -285,7 +308,7 @@ export function apply(ctx, config = {}) {
         }
       } else {
         result = recoveryStatus() ?? await preview.controlObservation(action, signal)
-        if (session !== stopMenu) return
+        if (session !== stopMenu || (action === 'start' && version !== stopVersion)) return
         result = recoveryStatus() ?? result
         if (action === 'start' && preferences.target
           && (result.state === 'unselected' || ['selection-required', 'closed'].includes(result.reason))) {
@@ -311,6 +334,7 @@ export function apply(ctx, config = {}) {
     const stop = stopMenu
     stopMenu = null
     stop()
+    pendingStop = null
     cancelRestore()
     observationSession = null
     look.cancel()

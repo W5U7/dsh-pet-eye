@@ -60,6 +60,8 @@ let restoreVersion = 0
 let restorePending = false
 let targetPickerVersion = 0
 let targetPickerBusy = false
+let pendingObservationPreference
+let stoppingByUser = null
 
 const observeHint = '切到其他窗口时暂停，回到所选窗口后继续。'
 
@@ -81,7 +83,8 @@ function cancelRestore() {
 }
 
 function saveObservationPreference(preference) {
-  void window.windowPreview.saveObservationPreference(preference).catch(() => {})
+  pendingObservationPreference = window.windowPreview.saveObservationPreference(preference).catch(() => {})
+  return pendingObservationPreference
 }
 
 function displayTime(element, timestamp) {
@@ -155,7 +158,7 @@ function updateControls() {
   refresh.disabled = busy || listing
   preview.disabled = busy || !selection?.owner
   const observing = Boolean(watching) || restorePending
-  observeButton.disabled = !observing && (busy || !selection?.owner || !destination)
+  observeButton.disabled = Boolean(stoppingByUser) || (!observing && (busy || !selection?.owner || !destination))
   observeButton.textContent = observing ? '停止观察' : '观察这个窗口'
   observeButton.setAttribute('aria-pressed', String(observing))
 }
@@ -318,7 +321,10 @@ preview.addEventListener('click', () => {
 previewView.addEventListener('click', () => showFrameView(false))
 recentView.addEventListener('click', () => showFrameView(true))
 
-async function startWatching(restoring = false) {
+async function startWatching(restoring = false, pickerVersion) {
+  if (stoppingByUser || (pickerVersion !== undefined && !isCurrentTargetPicker(pickerVersion))) {
+    return { ok: false, reason: 'paused' }
+  }
   if (watching) return { ok: true }
   if (!selection?.owner) return { ok: false, reason: 'selection-required' }
   if (!destination) return { ok: false, reason: 'vision-required' }
@@ -331,27 +337,46 @@ async function startWatching(restoring = false) {
   updateControls()
   const result = await window.windowPreview.observe(current.session, selection.id, selection.owner, selection.target)
     .catch(() => ({ ok: false, reason: 'unavailable' }))
-  if (watching === current) {
-    if (!result.ok) {
-      void stopWatching(messages[result.reason] || messages.unavailable)
-    } else if (!restoring) {
-      saveObservationPreference({ observing: true })
-    }
+  if (watching !== current || (pickerVersion !== undefined && !isCurrentTargetPicker(pickerVersion))) {
+    if (watching === current) void stopWatching()
+    else if (result.ok) void window.windowPreview.stopObservation(current.session).catch(() => {})
+    return result.ok ? { ok: false, reason: 'paused' } : result
+  }
+  if (!result.ok) {
+    void stopWatching(messages[result.reason] || messages.unavailable)
+  } else if (!restoring) {
+    void saveObservationPreference({ observing: true, session: current.session })
   }
   return result
 }
 
-function stopByUser() {
+async function stopByUser(saveStop = false) {
+  const request = {}
+  stoppingByUser = request
+  targetPickerVersion++
+  targetPickerBusy = false
+  if (targetDialog.open) targetDialog.close()
   cancelRestore()
-  const result = stopWatching('已停止观察。')
+  const stopping = stopWatching('已停止观察。')
   observeStatus.textContent = '已停止观察。'
-  return result
+  try {
+    // Flush earlier preference messages before acknowledging a desktop Stop.
+    const [result] = await Promise.all([
+      stopping,
+      saveStop ? saveObservationPreference({ observing: false }) : pendingObservationPreference,
+    ])
+    return result
+  } finally {
+    if (stoppingByUser === request) {
+      stoppingByUser = null
+      updateControls()
+    }
+  }
 }
 
 observeButton.addEventListener('click', () => {
   if (watching || restorePending) {
-    saveObservationPreference({ observing: false })
-    void stopByUser()
+    void stopByUser(true)
   } else {
     void startWatching()
   }
@@ -478,6 +503,10 @@ window.captureForPet = async (next) => {
   return captureFrame({ forPet: true })
 }
 
+function isCurrentTargetPicker(version) {
+  return version === targetPickerVersion && targetDialog.open
+}
+
 function updateTargetPicker() {
   targetChoice.disabled = targetPickerBusy || targetChoice.options.length < 2
   targetConfirm.disabled = targetPickerBusy || !targetChoice.value || !destination
@@ -491,7 +520,7 @@ async function loadTargetPicker() {
   targetChoice.replaceChildren(new Option('请选择窗口', ''))
   updateTargetPicker()
   const result = await window.windowPreview.list(selection?.id, selection?.owner).catch(() => null)
-  if (version !== targetPickerVersion || !targetDialog.open) return
+  if (!isCurrentTargetPicker(version)) return
 
   targetPickerBusy = false
   if (!result?.ok) {
@@ -516,19 +545,20 @@ targetChoice.addEventListener('change', updateTargetPicker)
 targetRefresh.addEventListener('click', () => { void loadTargetPicker() })
 targetCancel.addEventListener('click', () => targetDialog.close())
 targetDialog.addEventListener('close', () => {
+  if (targetDialog.open) return
   targetPickerVersion++
   targetPickerBusy = false
 })
 targetForm.addEventListener('submit', async (event) => {
   event.preventDefault()
-  if (targetConfirm.disabled) return
-  const version = targetPickerVersion
+  if (targetConfirm.disabled || !targetDialog.open) return
+  const version = ++targetPickerVersion
   const id = targetChoice.value
   const title = targetChoice.selectedOptions[0].text
   targetPickerBusy = true
   updateTargetPicker()
   const result = await window.windowPreview.authorize(id, true).catch(() => null)
-  if (version !== targetPickerVersion || !targetDialog.open) return
+  if (!isCurrentTargetPicker(version)) return
 
   if (!result?.ok || !destination) {
     targetPickerBusy = false
@@ -543,9 +573,9 @@ targetForm.addEventListener('submit', async (event) => {
   const stopped = stopWatching()
   selectAuthorizedWindow({ ...result, id, title })
   await stopped
-  if (version !== targetPickerVersion || !targetDialog.open) return
-  const started = await startWatching()
-  if (version !== targetPickerVersion || !targetDialog.open) return
+  if (!isCurrentTargetPicker(version)) return
+  const started = await startWatching(false, version)
+  if (!isCurrentTargetPicker(version)) return
   if (started.ok) {
     targetDialog.close()
   } else {
