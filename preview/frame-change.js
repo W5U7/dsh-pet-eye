@@ -42,8 +42,11 @@ function createFrameTracker() {
   let exported = null
   let comparing = false
 
-  return (frame, { sendImage, sentFrame, compareFrames = false } = {}) => {
-    if (comparing !== compareFrames) {
+  return (frame, scope, { sendImage, sentFrame, compareFrames = false } = {}) => {
+    // A comparison starts again when the target regains foreground focus.
+    const scopeChanged = compareFrames && baseline
+      && (baseline.scope.session !== scope.session || baseline.scope.focus !== scope.focus)
+    if (comparing !== compareFrames || scopeChanged) {
       comparing = compareFrames
       baseline = null
       exported = null
@@ -55,14 +58,14 @@ function createFrameTracker() {
     context.drawImage(frame, 0, 0, signatureWidth, signatureHeight)
     const image = context.getImageData(0, 0, signatureWidth, signatureHeight).data
     if (!baseline) {
-      baseline = { image, jpeg: compareFrames ? encodeFrameJpeg(frame, true) : undefined }
+      baseline = { image, scope, jpeg: compareFrames ? encodeFrameJpeg(frame, true) : undefined }
       return null
     }
     if (!sendImage || !visiblyDifferent(baseline.image, image)) return null
     const frameId = crypto.randomUUID()
     const jpeg = encodeFrameJpeg(frame, compareFrames)
     // Advance the baseline only after the host actually starts a request.
-    exported = { id: frameId, image, jpeg: compareFrames ? jpeg : undefined }
-    return { frameId, jpeg, beforeJpeg: baseline.jpeg }
+    exported = { id: frameId, image, scope, jpeg: compareFrames ? jpeg : undefined }
+    return { frameId, jpeg, scope, beforeJpeg: baseline.jpeg, beforeScope: baseline.scope }
   }
 }

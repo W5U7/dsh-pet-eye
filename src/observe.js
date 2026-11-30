@@ -69,8 +69,10 @@ export function createObserver({
         sendImage: requestDue(), sentFrame: current.sentFrame, compareFrames,
       }, signal)
       if (!canContinue() || !frame.ok || typeof frame.frameId !== 'string' || !validJpeg(frame.jpeg)) return
+      const matchesScope = (scope) => scope?.session === current.id && scope.focus === expectedFocus
+      if (!matchesScope(frame.scope)) return
       const beforeJpeg = compareFrames ? frame.beforeJpeg : undefined
-      if (compareFrames && !validJpeg(beforeJpeg)) return
+      if (compareFrames && (!validJpeg(beforeJpeg) || !matchesScope(frame.beforeScope))) return
       const { settings } = await resolve()
       const destination = visionDestination(settings)
       if (!destination

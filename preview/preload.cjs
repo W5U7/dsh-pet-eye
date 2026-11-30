@@ -5,7 +5,8 @@ contextBridge.exposeInMainWorld('windowPreview', {
   authorize: (id, remember) => ipcRenderer.invoke('eyes:authorize', id, remember),
   matchTarget: (target) => ipcRenderer.invoke('eyes:match-target', target),
   saveObservationPreference: (preference) => ipcRenderer.invoke('eyes:observation-preference', preference),
-  capture: (id, owner, focus, maxEdge) => ipcRenderer.invoke('eyes:capture', id, owner, focus, maxEdge),
+  capture: (id, owner, focus, maxEdge, compareFrames) =>
+    ipcRenderer.invoke('eyes:capture', id, owner, focus, maxEdge, compareFrames),
   observe: (session, id, owner, target) => ipcRenderer.invoke('eyes:observe', session, id, owner, target),
   stopObservation: (session, reason) => ipcRenderer.invoke('eyes:stop-observation', session, reason),
   onCloseRequest: (handler) => ipcRenderer.on('eyes:preview-close-request', () => handler()),

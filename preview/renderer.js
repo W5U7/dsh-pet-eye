@@ -132,11 +132,11 @@ function resetRecentDisplay() {
   recentReplyText.textContent = '暂无回复。'
 }
 
-function exportFrame({ frameId, jpeg, beforeJpeg }, comparisonSession = null) {
-  pendingFrames.set(frameId, { jpeg, comparisonSession })
+function exportFrame(sample, comparisonSession = null) {
+  pendingFrames.set(sample.frameId, { jpeg: sample.jpeg, comparisonSession })
   // The host can have one automatic frame and one manual frame in flight.
   if (pendingFrames.size > 2) pendingFrames.delete(pendingFrames.keys().next().value)
-  return { ok: true, frameId, jpeg, beforeJpeg, destination }
+  return { ok: true, ...sample, destination }
 }
 
 function clearSelection() {
@@ -239,9 +239,13 @@ async function captureFrame({ forPet = false, focus, watch, policy } = {}) {
   let bitmap
   let reason = 'capture-unavailable'
   try {
-    const result = await window.windowPreview.capture(id, owner, focus, forPet || watch ? 1600 : 1280)
+    const result = await window.windowPreview.capture(id, owner, focus, forPet || watch ? 1600 : 1280, policy?.compareFrames)
     if (!isCurrent()) return { ok: false, reason: 'paused' }
     if (result.ok) {
+      const { scope } = result
+      if (watch && (scope?.session !== watch.session || scope.focus !== focus)) {
+        return { ok: false, reason: 'paused' }
+      }
       bitmap = await createImageBitmap(new Blob([result.png], { type: 'image/png' }))
       if (!isCurrent()) return { ok: false, reason: 'paused' }
       frame.width = bitmap.width
@@ -249,7 +253,7 @@ async function captureFrame({ forPet = false, focus, watch, policy } = {}) {
       frame.getContext('2d').drawImage(bitmap, 0, 0)
 
       if (watch) {
-        const sample = watch.changed(frame, policy)
+        const sample = watch.changed(frame, scope, policy)
         if (!sample) return { ok: true }
         return exportFrame(sample, sample.beforeJpeg ? watch.session : null)
       }

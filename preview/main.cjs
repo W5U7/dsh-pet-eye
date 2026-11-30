@@ -167,11 +167,27 @@ function hasFocusToken(focus, id, owner) {
   return !!focus && observation?.focus === focus && observation.id === id && observation.owner === owner
 }
 
+async function checkObservationWorkspace(current, focus) {
+  const identity = await windowIdentity(current.id)
+  const status = identity ? null : await windowState(current.id)
+  if (!hasFocusToken(focus, current.id, current.owner) || status?.state === 'minimized') return 'paused'
+  if (matchesWorkspace(identity, current.owner, current.workspace)) return null
+
+  const closed = status?.state === 'closed' || (identity && identity.owner !== current.owner)
+  const reason = closed ? 'closed' : 'confirmation-required'
+  stopObservation(current, reason)
+  return reason
+}
+
 async function startObservation(sessionId, id, owner, target) {
   const match = sourceIdPattern.exec(id)
   if (!match || !listed.has(id) || !owner || typeof sessionId !== 'string') return failure('closed')
   stopObservation(observation)
-  const current = { session: sessionId, id, owner, focus: null, workspace: workspaceFor(target) }
+  const workspace = workspaceFor(target)
+  const current = {
+    session: sessionId, id, owner, focus: null, workspace,
+    comparisonIdentityKnown: Boolean(target?.path && (!workspaceProduct(target.path) || workspace)),
+  }
   observation = current
   const status = await windowState(id)
   if (observation !== current) return failure('paused')
@@ -343,11 +359,21 @@ const ready = app.whenReady().then(() => {
     return { ok: true }
   })
 
-  registerIpc('eyes:capture', async (id, owner, focus, maxEdge) => {
+  registerIpc('eyes:capture', async (id, owner, focus, maxEdge, compareFrames) => {
     const match = sourceIdPattern.exec(id)
     if (!match || !listed.has(id) || !owner) return failure('closed')
     if (focus && !hasFocusToken(focus, id, owner)) return failure('paused')
     if (maxEdge !== 1280 && maxEdge !== 1600) return failure('capture-unavailable')
+
+    const current = focus ? observation : null
+    if (current && compareFrames && !current.comparisonIdentityKnown) {
+      stopObservation(current, 'confirmation-required')
+      return failure('confirmation-required')
+    }
+    if (current?.workspace) {
+      const reason = await checkObservationWorkspace(current, focus)
+      if (reason) return failure(reason)
+    }
 
     try {
       const { stdout } = await execFileAsync(captureExecutable, [
@@ -356,7 +382,13 @@ const ready = app.whenReady().then(() => {
       if (!listed.has(id)) return failure('closed')
       if (focus && !hasFocusToken(focus, id, owner)) return failure('paused')
       if (stdout.length >= 24 && stdout.subarray(0, 8).equals(pngSignature)) {
-        return { ok: true, png: stdout }
+        if (current?.workspace) {
+          const reason = await checkObservationWorkspace(current, focus)
+          if (reason) return failure(reason)
+        }
+        // Only the capture process and workspace checks can vouch for an observation frame.
+        const scope = current ? { session: current.session, focus } : undefined
+        return { ok: true, png: stdout, scope }
       }
       const reason = stdout.toString('utf8').trim()
       return failure(['closed', 'minimized', 'unavailable', 'paused'].includes(reason)
@@ -442,19 +474,13 @@ async function handleControl(command) {
     case 'observe-confirm': {
       const current = observation
       if (!command.focus || command.focus !== current?.focus) return failure('paused')
-      const status = await windowState(current.id)
-      if (!status.foreground || status.owner !== current.owner || !hasFocusToken(command.focus, current.id, current.owner)) {
-        return failure('paused')
-      }
       if (current.workspace) {
-        const identity = await windowIdentity(current.id)
-        if (!hasFocusToken(command.focus, current.id, current.owner)) return failure('paused')
-        if (!matchesWorkspace(identity, current.owner, current.workspace)) {
-          stopObservation(current, 'confirmation-required')
-          return failure('confirmation-required')
-        }
+        const reason = await checkObservationWorkspace(current, command.focus)
+        if (reason) return failure(reason)
       }
-      return { ok: true }
+      const status = await windowState(current.id)
+      return status.foreground && status.owner === current.owner && hasFocusToken(command.focus, current.id, current.owner)
+        ? { ok: true } : failure('paused')
     }
     case 'observation-record':
       contents.send('eyes:observation-record', command.record)
