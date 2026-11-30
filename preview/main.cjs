@@ -2,9 +2,8 @@ const { execFile, spawn } = require('node:child_process')
 const { join } = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { createInterface } = require('node:readline')
-const { createServer } = require('node:net')
+const { createConnection } = require('node:net')
 const { promisify } = require('node:util')
-const { addressFor, connectPeer, tokenPattern } = require('./control-channel.cjs')
 const { app, BrowserWindow, Menu, Tray, desktopCapturer, ipcMain, nativeTheme, session } = require('electron')
 
 const execFileAsync = promisify(execFile)
@@ -13,7 +12,8 @@ const captureExecutable = join(__dirname, '..', 'native', 'bin', 'window-capture
 const previewIcon = join(__dirname, 'assets', 'whale-glasses.ico')
 const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex')
 const sourceIdPattern = /^window:(-?\d+):\d+$/
-const token = process.env.DSH_PET_EYES_CHANNEL
+const { DSH_PET_EYES_PIPE: address, DSH_PET_EYES_CHANNEL: token } = process.env
+const captureAbort = new AbortController()
 
 let previewWindow
 let previewTray = null
@@ -22,7 +22,6 @@ let observation = null
 let observationAttempt = null
 let targetBinding = null
 let pendingBinding = null
-let detachCleanup = Promise.resolve()
 let controlSocket = null
 let quitting = false
 let closePromptOpen = false
@@ -71,30 +70,16 @@ function registerIpc(channel, handler) {
   })
 }
 
+function publishControl(message) {
+  if (controlSocket && !controlSocket.destroyed) controlSocket.write(JSON.stringify(message) + '\n')
+}
+
 function publishObservation(current, state, reason) {
   const message = { event: 'observation', session: current.session, focus: current.focus, state, reason }
   if (previewWindow && !previewWindow.isDestroyed()) {
     previewWindow.webContents.send('eyes:observation-change', message)
   }
-  if (controlSocket && !controlSocket.destroyed) {
-    controlSocket.write(JSON.stringify(message) + '\n')
-  }
-}
-
-function publishPreference(preference, flushed) {
-  if (!controlSocket || controlSocket.destroyed) {
-    flushed?.()
-    return
-  }
-  controlSocket.write(JSON.stringify({ event: 'observation-preference', ...preference }) + '\n', flushed)
-}
-
-function quitPreview() {
-  observationAttempt = null
-  cancelBinding()
-  stopObservation(observation)
-  controlSocket?.captureSignal.abort()
-  publishPreference({ observing: false }, () => app.quit())
+  publishControl(message)
 }
 
 function stopObservation(current, reason) {
@@ -118,10 +103,10 @@ function discardBinding(binding) {
   if (targetBinding !== binding) return
   targetBinding = null
   stopObservation(observation, 'confirmation-required')
-  const message = { event: 'target-lost', key: binding.key }
-  previewWindow?.webContents.send('eyes:target-lost', binding.key)
-  if (controlSocket && !controlSocket.destroyed) controlSocket.write(JSON.stringify(message) + '\n')
-  else app.quit()
+  if (!quitting && previewWindow && !previewWindow.isDestroyed()) {
+    previewWindow.webContents.send('eyes:target-lost', binding.key)
+  }
+  publishControl({ event: 'target-lost', key: binding.key })
 }
 
 function cancelBinding() {
@@ -228,14 +213,6 @@ async function validateBinding(key, focus) {
   return { ok: true, binding, status, peer }
 }
 
-async function matchRememberedWindow(target) {
-  const result = await validateBinding(target?.key)
-  if (!result.ok) return result
-  const { id, owner, title } = result.binding
-  listed.set(id, title)
-  return { ok: true, id, owner, title, target: { key: target.key, title } }
-}
-
 async function startObservation(sessionId, id, owner, key) {
   const attempt = { sessionId }
   observationAttempt = attempt
@@ -278,7 +255,7 @@ function minimizePreviewToTray() {
       previewTray.setContextMenu(Menu.buildFromTemplate([
         { label: '打开窗口预览', click: showPreview },
         { type: 'separator' },
-        { label: '关闭并停止观察', click: quitPreview },
+        { label: '关闭并停止观察', click: () => app.quit() },
       ]))
     } catch (error) {
       destroyPreviewTray()
@@ -304,7 +281,7 @@ function confirmPreviewClose(event) {
 }
 
 const ready = app.whenReady().then(() => {
-  if (!tokenPattern.test(token)) {
+  if (!address || !token) {
     app.quit()
     return
   }
@@ -341,9 +318,13 @@ const ready = app.whenReady().then(() => {
     const status = await windowState(id)
     return status.owner ? { ok: true, owner: status.owner } : failure(status.state)
   })
-  registerIpc('eyes:match-target', matchRememberedWindow)
-  registerIpc('eyes:observation-preference', (preference) => {
-    publishPreference(preference)
+  registerIpc('eyes:selection-change', (key) => {
+    if (key !== null && (!key || targetBinding?.key !== key)) return failure('confirmation-required')
+    publishControl({ event: 'target-selection', key })
+    return { ok: true }
+  })
+  registerIpc('eyes:manual-stop', () => {
+    publishControl({ event: 'manual-stop' })
     return { ok: true }
   })
 
@@ -351,7 +332,7 @@ const ready = app.whenReady().then(() => {
     if (!closePromptOpen || !['cancel', 'minimize', 'close'].includes(choice)) return failure('unavailable')
     closePromptOpen = false
     if (choice === 'minimize') return minimizePreviewToTray()
-    if (choice === 'close') quitPreview()
+    if (choice === 'close') app.quit()
     return { ok: true }
   })
 
@@ -377,7 +358,7 @@ const ready = app.whenReady().then(() => {
       const { stdout } = await execFileAsync(captureExecutable, [
         match[1], owner, String(maxEdge), focus ? 'foreground' : 'window',
       ], { encoding: 'buffer', timeout: 4000, maxBuffer: 10 * 1024 * 1024, windowsHide: true,
-        signal: before.peer.captureSignal.signal })
+        signal: captureAbort.signal })
       const after = await validateBinding(key, focus)
       if (!after.ok) return after
       if (after.status.state !== 'ready') return failure(after.status.state)
@@ -453,12 +434,7 @@ async function handleControl(command, peer) {
       return { ok: true }
     case 'capture':
       return contents.executeJavaScript(
-        'window.captureForPet(' + JSON.stringify(command.target) + ',' + JSON.stringify(command.destination) + ')',
-      )
-    case 'observe-restore':
-      return contents.executeJavaScript(
-        'window.restoreObservation(' + JSON.stringify(command.target) + ',' + JSON.stringify(command.destination)
-          + ',' + Boolean(command.wait) + ')',
+        'window.captureForPet(' + JSON.stringify(command.key) + ',' + JSON.stringify(command.destination) + ')',
       )
     case 'observe-control':
       if (command.action === 'stop') {
@@ -482,9 +458,6 @@ async function handleControl(command, peer) {
       const result = await validateBinding(command.key)
       return result.ok ? { ok: true } : result
     }
-    case 'shutdown':
-      app.quit()
-      return { ok: true }
     case 'observation-record':
       contents.send('eyes:observation-record', command.record)
       return { ok: true }
@@ -497,63 +470,35 @@ async function handleControl(command, peer) {
   }
 }
 
-if (tokenPattern.test(token)) {
-  const startupDeadline = setTimeout(() => app.quit(), 12_000)
-  const server = createServer((peer) => {
-    const captureSignal = new AbortController()
-    peer.captureSignal = captureSignal
-    peer.once('close', () => {
-      captureSignal.abort()
-      if (controlSocket !== peer) return
-      controlSocket = null
-      if (quitting) return
-      observationAttempt = null
-      cancelBinding()
-      stopObservation(observation)
-      if (!targetBinding) {
-        app.quit()
-        return
-      }
-      detachCleanup = ready.then(() => {
-        if (!previewWindow || previewWindow.isDestroyed()) return
-        if (!controlSocket) minimizePreviewToTray()
-        return previewWindow.webContents.executeJavaScript('window.disconnectController()')
-      }).catch(() => app.quit())
-    })
-    void connectPeer(peer, token, {
-      server: true,
-      admit() {
-        if (controlSocket || quitting) return false
-        clearTimeout(startupDeadline)
-        controlSocket = peer
-        return true
-      },
-      async receive(command) {
-        if (typeof command?.id !== 'string') return
-        const reply = (result) => {
-          if (controlSocket === peer && !peer.destroyed) peer.write(JSON.stringify({ id: command.id, result }) + '\n')
-        }
-        try {
-          await detachCleanup
-          if (controlSocket !== peer || peer.destroyed || quitting) return
-          reply(await handleControl(command, peer))
-        } catch {
-          reply(failure('unavailable'))
-        }
-      },
-    })
+if (address && token) {
+  const channel = createConnection(address)
+  controlSocket = channel
+  channel.once('connect', () => channel.write(JSON.stringify({ token }) + '\n'))
+  channel.on('error', () => app.quit())
+  channel.on('close', () => app.quit())
+  const control = createInterface({ input: channel, crlfDelay: Infinity })
+  control.on('error', () => app.quit())
+  control.on('line', (line) => {
+    let command
+    try {
+      command = JSON.parse(line)
+    } catch {
+      return
+    }
+    if (typeof command?.id !== 'string') return
+    const reply = (result) => {
+      if (!channel.destroyed) channel.write(JSON.stringify({ id: command.id, result }) + '\n')
+    }
+    handleControl(command, channel).then(reply, () => reply(failure('unavailable')))
   })
-  server.once('error', () => app.quit())
-  server.listen(addressFor(token))
   app.once('before-quit', () => {
     quitting = true
-    clearTimeout(startupDeadline)
+    captureAbort.abort()
+    channel.destroy()
     destroyPreviewTray()
+    observationAttempt = null
     cancelBinding()
     stopObservation(observation)
     targetBinding?.watcher.kill()
-    controlSocket?.captureSignal.abort()
-    controlSocket?.destroy()
-    server.close()
   })
 }

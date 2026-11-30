@@ -19,7 +19,7 @@
   ],
   "scripts": {
     "build:windows": "powershell.exe -NoProfile -File native/build.ps1",
-    "check": "node --check src/index.js && node --check src/pet-client.js && node --check src/preview-launcher.js && node --check src/client.js && node --check src/pet-menu.js && node --check src/look.js && node --check src/observe.js && node --check src/vision.js && node --check preview/main.cjs && node --check preview/control-channel.cjs && node --check preview/preload.cjs && node --check preview/frame-change.js && node --check preview/renderer.js"
+    "check": "node --check src/index.js && node --check src/pet-client.js && node --check src/preview-launcher.js && node --check src/client.js && node --check src/pet-menu.js && node --check src/look.js && node --check src/observe.js && node --check src/vision.js && node --check preview/main.cjs && node --check preview/preload.cjs && node --check preview/frame-change.js && node --check preview/renderer.js"
   },
   "dsh": {
     "bundle": {

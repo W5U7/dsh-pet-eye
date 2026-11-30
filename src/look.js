@@ -18,7 +18,7 @@ const visionErrors = {
 export function createLook({ resolve, preview, pet }) {
   let active = null
 
-  async function run(petId, target) {
+  async function run(petId, key) {
     if (active) {
       void preview.notify('正在分析上一张截图，请稍等。', true)
       return
@@ -47,9 +47,9 @@ export function createLook({ resolve, preview, pet }) {
         return
       }
 
-      const captured = await preview.capture(target, destination, signal)
+      const captured = await preview.capture(key, destination, signal)
       if (signal.aborted) return
-      if (captured.reason === 'confirmation-required' || captured.reason === 'no-binding') return captured
+      if (captured.reason === 'confirmation-required') return captured
       const jpeg = captured.jpeg
       if (!captured.ok || !validJpeg(jpeg)) {
         await inform(captureErrors[captured.reason] || captureErrors.unavailable)

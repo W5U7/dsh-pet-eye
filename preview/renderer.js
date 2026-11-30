@@ -55,11 +55,8 @@ let revision = 0
 let destination = null
 let selection = null
 let watching = null
-let restoreVersion = 0
-let restorePending = false
 let targetPickerVersion = 0
 let targetPickerBusy = false
-let pendingObservationPreference
 let stoppingByUser = null
 
 const observeHint = '切到其他窗口时暂停，回到所选窗口后继续。'
@@ -72,18 +69,6 @@ function stopWatching(message = observeHint, reason) {
   observeStatus.textContent = message
   updateControls()
   return window.windowPreview.stopObservation(current.session, reason).catch(() => ({ ok: false, reason: 'unavailable' }))
-}
-
-function cancelRestore() {
-  restoreVersion++
-  restorePending = false
-  if (!watching) observeStatus.textContent = observeHint
-  updateControls()
-}
-
-function saveObservationPreference(preference) {
-  pendingObservationPreference = window.windowPreview.saveObservationPreference(preference).catch(() => {})
-  return pendingObservationPreference
 }
 
 function displayTime(element, timestamp) {
@@ -156,7 +141,7 @@ function clearFrame() {
 function updateControls() {
   refresh.disabled = busy || listing
   preview.disabled = busy || !selection?.owner
-  const observing = Boolean(watching) || restorePending
+  const observing = Boolean(watching)
   observeButton.disabled = Boolean(stoppingByUser) || (!observing && (busy || !selection?.owner || !destination))
   observeButton.textContent = observing ? '停止观察' : '观察这个窗口'
   observeButton.setAttribute('aria-pressed', String(observing))
@@ -292,10 +277,10 @@ async function captureFrame({ forPet = false, focus, watch, policy } = {}) {
 
 target.addEventListener('change', () => {
   revision++
-  cancelRestore()
   void window.windowPreview.cancelBinding().catch(() => {})
-  saveObservationPreference({ target: null, observing: false })
+  void window.windowPreview.selectionChanged(null).catch(() => {})
   stopWatching()
+  observeStatus.textContent = observeHint
   clearRecent()
   const id = target.value
   selection = id ? { id, owner: null } : null
@@ -313,7 +298,7 @@ target.addEventListener('change', () => {
       if (result.ok) {
         current.owner = result.owner
         current.target = result.target
-        saveObservationPreference({ target: result.target ?? null })
+        void window.windowPreview.selectionChanged(result.target.key).catch(() => {})
       }
       updateControls()
     }
@@ -328,7 +313,7 @@ preview.addEventListener('click', () => {
 previewView.addEventListener('click', () => showFrameView(false))
 recentView.addEventListener('click', () => showFrameView(true))
 
-async function startWatching(restoring = false, pickerVersion) {
+async function startWatching(pickerVersion) {
   if (stoppingByUser || (pickerVersion !== undefined && !isCurrentTargetPicker(pickerVersion))) {
     return { ok: false, reason: 'paused' }
   }
@@ -336,9 +321,7 @@ async function startWatching(restoring = false, pickerVersion) {
   if (!selection?.owner) return { ok: false, reason: 'selection-required' }
   if (!destination) return { ok: false, reason: 'vision-required' }
 
-  if (!restoring) cancelRestore()
   const current = { session: crypto.randomUUID(), focus: null, changed: createFrameTracker() }
-  restorePending = false
   watching = current
   observeStatus.textContent = '回到所选窗口后开始观察。'
   updateControls()
@@ -351,27 +334,24 @@ async function startWatching(restoring = false, pickerVersion) {
   }
   if (!result.ok) {
     void stopWatching(messages[result.reason] || messages.unavailable)
-  } else if (!restoring) {
-    void saveObservationPreference({ observing: true, session: current.session })
   }
   return result
 }
 
-async function stopByUser(saveStop = false) {
+async function stopByUser(notifyHost = true) {
   const request = {}
   stoppingByUser = request
   targetPickerVersion++
   targetPickerBusy = false
   if (targetDialog.open) targetDialog.close()
-  cancelRestore()
+  const notifying = notifyHost ? window.windowPreview.manualStop().catch(() => {}) : undefined
   const cancellingBinding = window.windowPreview.cancelBinding().catch(() => {})
   const stopping = stopWatching('已停止观察。')
   observeStatus.textContent = '已停止观察。'
   try {
-    // Flush earlier preference messages before acknowledging a desktop Stop.
     const [result] = await Promise.all([
       stopping,
-      saveStop ? saveObservationPreference({ observing: false }) : pendingObservationPreference,
+      notifying,
       cancellingBinding,
     ])
     return result
@@ -384,8 +364,8 @@ async function stopByUser(saveStop = false) {
 }
 
 observeButton.addEventListener('click', () => {
-  if (watching || restorePending) {
-    void stopByUser(true)
+  if (watching) {
+    void stopByUser()
   } else {
     void startWatching()
   }
@@ -396,7 +376,7 @@ window.controlObservation = async (action) => {
     const result = await startWatching()
     if (!result.ok) return result
   } else if (action === 'stop') {
-    const result = await stopByUser()
+    const result = await stopByUser(false)
     if (result && !result.ok) return result
   } else if (action !== 'status') {
     return { ok: false, reason: 'unavailable' }
@@ -421,29 +401,6 @@ function observationStatus() {
   const title = selection?.owner ? target.selectedOptions[0]?.text.replace(/\s+/g, ' ').trim().slice(0, 80) : null
   const state = watching ? (watching.focus ? 'active' : 'paused') : selection?.owner ? 'idle' : 'unselected'
   return { ok: true, state, title }
-}
-
-window.restoreObservation = async (remembered, next, wait) => {
-  if (watching) return selection?.target?.key === remembered?.key
-    ? observationStatus() : { ok: false, reason: 'confirmation-required' }
-  window.setVisionDestination(next)
-  const version = restoreVersion
-  const current = selection
-  const result = await window.windowPreview.matchTarget(remembered)
-    .catch(() => ({ ok: false, reason: 'unavailable' }))
-  if (version !== restoreVersion || selection !== current || watching) return { ok: false, reason: 'paused' }
-  if (!result.ok) {
-    if (wait) {
-      restorePending = result.reason === 'unavailable'
-      observeStatus.textContent = messages[result.reason] || '等待目标窗口…'
-      updateControls()
-    }
-    return result
-  }
-
-  selectAuthorizedWindow(result)
-  const started = await startWatching(true)
-  return started.ok ? observationStatus() : started
 }
 
 function selectAuthorizedWindow(result) {
@@ -489,11 +446,7 @@ window.captureForObservation = (focus, policy) => {
 window.setVisionDestination = (next) => {
   if (destination?.endpoint === next?.endpoint && destination?.model === next?.model) return
   revision++
-  cancelRestore()
-  if (destination && watching) {
-    saveObservationPreference({ observing: false })
-    stopWatching()
-  }
+  if (destination && watching) stopWatching()
   clearRecent()
   clearFrame()
   describeSelection()
@@ -504,37 +457,12 @@ window.setVisionDestination = (next) => {
   updateControls()
 }
 
-window.captureForPet = async (remembered, next) => {
+window.captureForPet = (key, next) => {
   window.setVisionDestination(next)
   if (!destination) return { ok: false, reason: 'vision-required' }
-  if (!remembered?.key) return { ok: false, reason: 'selection-required' }
-  const version = revision
-  const result = await window.windowPreview.matchTarget(remembered)
-  if (!result.ok) return result
-  if (revision !== version || selection?.target?.key !== result.target.key) {
-    return { ok: false, reason: 'confirmation-required' }
-  }
+  if (!key || selection?.target?.key !== key) return { ok: false, reason: 'confirmation-required' }
   lookStatus.textContent = '正在采集所选窗口…'
   return captureFrame({ forPet: true })
-}
-
-window.disconnectController = () => {
-  revision++
-  targetPickerVersion++
-  targetPickerBusy = false
-  if (targetDialog.open) targetDialog.close()
-  cancelRestore()
-  if (selection && !selection.target) clearSelection()
-  if (watching) {
-    discardComparisonFrames(watching.session)
-    watching = null
-  }
-  clearRecent()
-  clearFrame()
-  destination = null
-  destinationLabel.textContent = '等待 DSH 连接。'
-  observeStatus.textContent = observeHint
-  updateControls()
 }
 
 window.windowPreview.onTargetLost((key) => {
@@ -614,13 +542,12 @@ targetForm.addEventListener('submit', async (event) => {
     return
   }
 
-  cancelRestore()
-  saveObservationPreference({ target: result.target ?? null, observing: false })
+  void window.windowPreview.selectionChanged(result.target.key).catch(() => {})
   const stopped = stopWatching()
   selectAuthorizedWindow({ ...result, id, title })
   await stopped
   if (!isCurrentTargetPicker(version)) return
-  const started = await startWatching(false, version)
+  const started = await startWatching(version)
   if (!isCurrentTargetPicker(version)) return
   if (started.ok) {
     targetDialog.close()
