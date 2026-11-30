@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { checkPet } from './pet-client.js'
 import { createPetActions } from './pet-menu.js'
 import { createPreviewLauncher } from './preview-launcher.js'
@@ -11,6 +12,8 @@ export const inject = ['webServer', 'connection', 'credentials']
 const routePrefix = '/dsh-pet-eyes'
 const settingsBodyLimit = 8192
 const observationSlot = 'dsh-pet-eyes/observation'
+const controlSlot = 'dsh-pet-eyes/control-channel'
+const bindingKeyPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const restoreIntervalMs = 3000
 const observationActions = new Map([
   ['开始观察', 'start'],
@@ -29,7 +32,6 @@ const observationActionErrors = {
   minimized: '目标窗口已最小化，请恢复后再开始观察。',
   paused: '本次启动已中止，可查看当前观察状态。',
   waiting: '还没找到目标窗口。打开后再试。',
-  ambiguous: confirmationMessage,
   'confirmation-required': confirmationMessage,
 }
 const requestIntervalsMs = [10_000, defaultRequestIntervalMs, 120_000, 300_000, 600_000, 1_200_000, 1_800_000]
@@ -69,10 +71,9 @@ async function readSettingsBody(request) {
 }
 
 function normalizeTarget(value) {
-  if (![value?.title, value?.path, value?.windowClass].every((part) => typeof part === 'string' && part.trim())) {
-    return null
-  }
-  return { title: value.title, path: value.path, windowClass: value.windowClass }
+  if (typeof value?.title !== 'string' || !value.title.trim()) return null
+  const key = typeof value.key === 'string' && bindingKeyPattern.test(value.key) ? value.key : null
+  return { title: value.title, key }
 }
 
 function describeObservation(action, result) {
@@ -118,15 +119,42 @@ export function apply(ctx, config = {}) {
       preferences.observing = saved?.observing === true
       preferences.confirmationRequired = saved?.confirmationRequired === true
       preferences.target = normalizeTarget(saved?.target)
+      if (preferences.target && !preferences.target.key) {
+        preferences.observing = false
+        preferences.confirmationRequired = true
+      }
       if (requestIntervalsMs.includes(saved?.requestIntervalMs)) preferences.requestIntervalMs = saved.requestIntervalMs
       preferences.compareFrames = saved?.compareFrames === true
     }).catch(() => {})
   const resolve = () => resolveVision(ctx)
+  let controlToken
+  function getControlToken() {
+    controlToken ??= (async () => {
+      let token
+      await credentials.modifyRecord(controlSlot, (record) => {
+        const previous = record?.kind === 'grant' ? record.payload?.token : null
+        token = typeof previous === 'string' && /^[a-f0-9]{64}$/.test(previous)
+          ? previous : randomBytes(32).toString('hex')
+        return { kind: 'grant', payload: { token } }
+      })
+      return token
+    })().catch((error) => {
+      controlToken = null
+      throw error
+    })
+    return controlToken
+  }
   const preview = createPreviewLauncher({
+    getToken: getControlToken,
+    onTargetLost: (key) => {
+      if (disposed || !stopMenu || !key || key !== preferences.target?.key) return
+      requireConfirmation()
+    },
     onClose: () => {
       look.cancel()
       observer.stop()
       observationSession = null
+      scheduleRestore()
     },
     onObservation: updateObservation,
     onPreference: (event) => {
@@ -157,12 +185,18 @@ export function apply(ctx, config = {}) {
 
   function rememberObservation(value) {
     const patch = {}
-    if (Object.hasOwn(value, 'target')) patch.target = normalizeTarget(value.target)
+    if (Object.hasOwn(value, 'target')) {
+      patch.target = normalizeTarget(value.target)
+      look.cancel()
+    }
     if (typeof value.observing === 'boolean') {
       patch.observing = value.observing
       patch.confirmationRequired = false
     }
-    if (value.observing === false) cancelRestore()
+    if (value.observing === false) {
+      cancelRestore()
+      look.cancel()
+    }
     if (!Object.keys(patch).length) return Promise.resolve()
     const saving = savePreferences(patch)
     scheduleRestore()
@@ -177,8 +211,16 @@ export function apply(ctx, config = {}) {
     restoreState = null
   }
 
+  function requireConfirmation() {
+    cancelRestore()
+    look.cancel()
+    observer.stop()
+    void savePreferences({ observing: false, confirmationRequired: true })
+      .catch(() => preview.notify('无法保存观察状态，请重试。'))
+  }
+
   function canRestore() {
-    return Boolean(stopMenu && preferences.observing && preferences.target && !preferences.confirmationRequired && !observationSession)
+    return Boolean(stopMenu && preferences.observing && preferences.target?.key && !preferences.confirmationRequired && !observationSession)
   }
 
   function scheduleRestore(delay = 0) {
@@ -211,9 +253,8 @@ export function apply(ctx, config = {}) {
         if (!wait && (result.state === 'active' || result.state === 'paused')) {
           await rememberObservation({ observing: true })
         }
-      } else if (result.reason === 'ambiguous' || result.reason === 'confirmation-required') {
-        restoreState = null
-        await savePreferences({ observing: false, confirmationRequired: true })
+      } else if (result.reason === 'no-binding' || result.reason === 'confirmation-required') {
+        requireConfirmation()
       } else if (wait) {
         const reason = result.reason
         restoreState = ['vision-required', 'waiting'].includes(reason) ? reason : 'unavailable'
@@ -240,12 +281,7 @@ export function apply(ctx, config = {}) {
       restoreTimer = null
     } else if (observationSession === event.session) {
       observationSession = null
-      if (event.reason === 'closed') scheduleRestore()
-      if (event.reason === 'confirmation-required') {
-        cancelRestore()
-        void savePreferences({ observing: false, confirmationRequired: true })
-          .catch(() => preview.notify('无法保存观察状态，请重试。'))
-      }
+      if (event.reason === 'confirmation-required') look.cancel()
     }
   }
 
@@ -266,6 +302,7 @@ export function apply(ctx, config = {}) {
     pendingStop = stopping
     observationSession = null
     observer.stop()
+    look.cancel()
     try {
       const result = await stopping
       if (!result.ok && pendingStop === stopping && !signal.aborted) preview.dismiss()
@@ -283,7 +320,15 @@ export function apply(ctx, config = {}) {
       if (session !== stopMenu || version !== stopVersion) return
     }
     if (action === 'look') {
-      return preferences.confirmationRequired ? pet.say(id, confirmationMessage, signal) : look.run(id)
+      if (preferences.confirmationRequired) return pet.say(id, confirmationMessage, signal)
+      if (!preferences.target?.key) return pet.say(id, observationActionErrors['selection-required'], signal)
+      const result = await look.run(id, preferences.target)
+      if (result?.reason === 'confirmation-required' || result?.reason === 'no-binding') {
+        if (session !== stopMenu || version !== stopVersion) return
+        requireConfirmation()
+        return pet.say(id, confirmationMessage, signal)
+      }
+      return
     }
 
     let message
@@ -307,14 +352,14 @@ export function apply(ctx, config = {}) {
           return
         }
       } else {
-        result = recoveryStatus() ?? await preview.controlObservation(action, signal)
+        const recovery = recoveryStatus()
+        result = recovery ?? (action === 'start' && preferences.target?.key
+          ? await restoreObservation(false) : await preview.controlObservation(action, signal))
         if (session !== stopMenu || (action === 'start' && version !== stopVersion)) return
         result = recoveryStatus() ?? result
-        if (action === 'start' && preferences.target
-          && (result.state === 'unselected' || ['selection-required', 'closed'].includes(result.reason))) {
-          result = await restoreObservation(false)
-        } else if (action === 'status' && preferences.target && result.state === 'unselected') {
-          result = { ok: true, state: 'idle', title: preferences.target.title }
+        if (action === 'status' && preferences.target?.key && result.state === 'unselected') {
+          requireConfirmation()
+          result = { ok: true, state: 'confirmation-required' }
         }
       }
       message = describeObservation(action, result)
@@ -322,7 +367,7 @@ export function apply(ctx, config = {}) {
     if (session === stopMenu) await pet.say(id, message, signal)
   }
 
-  function setObservation(enabled) {
+  function setObservation(enabled, { detach = false } = {}) {
     if (enabled === Boolean(stopMenu)) return
     if (enabled) {
       const stop = pet.watch([...observationActions.keys()], (label, id, signal) => {
@@ -339,7 +384,7 @@ export function apply(ctx, config = {}) {
     observationSession = null
     look.cancel()
     observer.stop()
-    preview.dismiss()
+    if (!detach) preview.dismiss()
   }
 
   ctx.effect(() => {
@@ -445,7 +490,7 @@ export function apply(ctx, config = {}) {
     return () => {
       disposed = true
       unregister()
-      setObservation(false)
+      setObservation(false, { detach: true })
       preview.close()
     }
   })

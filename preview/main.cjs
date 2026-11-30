@@ -2,9 +2,9 @@ const { execFile, spawn } = require('node:child_process')
 const { join } = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { createInterface } = require('node:readline')
-const { createConnection } = require('node:net')
+const { createServer } = require('node:net')
 const { promisify } = require('node:util')
-const { matchWorkspace, workspaceInTitle, workspaceProduct } = require('./workspace-target.cjs')
+const { addressFor, connectPeer, tokenPattern } = require('./control-channel.cjs')
 const { app, BrowserWindow, Menu, Tray, desktopCapturer, ipcMain, nativeTheme, session } = require('electron')
 
 const execFileAsync = promisify(execFile)
@@ -13,12 +13,16 @@ const captureExecutable = join(__dirname, '..', 'native', 'bin', 'window-capture
 const previewIcon = join(__dirname, 'assets', 'whale-glasses.ico')
 const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex')
 const sourceIdPattern = /^window:(-?\d+):\d+$/
-const { DSH_PET_EYES_PIPE: address, DSH_PET_EYES_CHANNEL: token } = process.env
+const token = process.env.DSH_PET_EYES_CHANNEL
 
 let previewWindow
 let previewTray = null
 let listed = new Map()
 let observation = null
+let observationAttempt = null
+let targetBinding = null
+let pendingBinding = null
+let detachCleanup = Promise.resolve()
 let controlSocket = null
 let quitting = false
 let closePromptOpen = false
@@ -46,76 +50,10 @@ async function windowState(id) {
       windowsHide: true,
     })
     const [state, pid, thread, focus] = stdout.trim().split(':')
-    return state === 'ready' ? { state, owner: pid + ':' + thread, foreground: focus === 'foreground' } : { state }
+    return pid && thread ? { state, owner: pid + ':' + thread, foreground: focus === 'foreground' } : { state }
   } catch {
     return { state: 'unavailable' }
   }
-}
-
-async function windowIdentity(id) {
-  const match = sourceIdPattern.exec(id)
-  if (!match) return null
-  try {
-    const { stdout } = await execFileAsync(stateExecutable, ['--identify', match[1]], {
-      timeout: 1500,
-      windowsHide: true,
-    })
-    const [owner, path, windowClass, title] = stdout.trim().split('\t')
-    if (!/^\d+:\d+$/.test(owner) || !path || !windowClass || !title) return null
-    return {
-      owner,
-      path: Buffer.from(path, 'base64').toString('utf8'),
-      windowClass: Buffer.from(windowClass, 'base64').toString('utf8'),
-      title: Buffer.from(title, 'base64').toString('utf8'),
-    }
-  } catch {
-    return null
-  }
-}
-
-async function matchRememberedWindow(target) {
-  const product = workspaceProduct(target.path)
-  const { stdout } = await execFileAsync(stateExecutable, [
-    '--matches', target.title, target.path, target.windowClass, product ? 'workspace' : 'app',
-  ], { timeout: 1500, windowsHide: true })
-  const matches = stdout.trim().split(/\r?\n/).filter(Boolean)
-
-  let handle
-  let owner
-  if (product) {
-    const match = matchWorkspace(target.title, product, matches)
-    if (match.reason) return failure(match.reason)
-    handle = match.handle
-    owner = match.owner
-  } else {
-    if (matches.includes('unknown') || matches.length > 1) return failure('ambiguous')
-    if (!matches.length) return failure('waiting')
-    const [windowHandle, windowOwner] = matches[0].split('\t')
-    handle = windowHandle
-    owner = windowOwner
-  }
-
-  const sources = await windowSources()
-  const match = sources.find((source) => sourceIdPattern.exec(source.id)?.[1] === handle)
-  if (!match || !owner) return failure('waiting')
-
-  const status = await windowState(match.id)
-  if (status.state !== 'ready' || status.owner !== owner) return failure('waiting')
-  listed.set(match.id, match.name)
-  return { ok: true, id: match.id, owner, title: match.name, target }
-}
-
-function workspaceFor(target) {
-  const product = target && workspaceProduct(target.path)
-  const name = product && workspaceInTitle(target.title, product).workspace
-  return name ? { name, product, path: target.path, windowClass: target.windowClass } : null
-}
-
-function matchesWorkspace(identity, owner, workspace) {
-  return identity?.owner === owner
-    && identity.windowClass === workspace.windowClass
-    && identity.path.toLowerCase() === workspace.path.toLowerCase()
-    && workspaceInTitle(identity.title, workspace.product).workspace === workspace.name
 }
 
 function failure(reason) {
@@ -152,6 +90,10 @@ function publishPreference(preference, flushed) {
 }
 
 function quitPreview() {
+  observationAttempt = null
+  cancelBinding()
+  stopObservation(observation)
+  controlSocket?.captureSignal.abort()
   publishPreference({ observing: false }, () => app.quit())
 }
 
@@ -159,94 +101,157 @@ function stopObservation(current, reason) {
   if (!current || observation !== current) return
   observation = null
   current.focus = null
-  current.watcher?.kill()
   publishObservation(current, 'stopped', reason)
 }
 
-function hasFocusToken(focus, id, owner) {
-  return !!focus && observation?.focus === focus && observation.id === id && observation.owner === owner
+function syncObservation(binding) {
+  const current = observation
+  if (current?.binding !== binding) return
+  if (Boolean(current.focus) === binding.foreground) return
+  current.focus = binding.foreground ? randomUUID() : null
+  publishObservation(current, binding.foreground ? 'active' : 'paused')
 }
 
-async function checkObservationWorkspace(current, focus) {
-  const identity = await windowIdentity(current.id)
-  const status = identity ? null : await windowState(current.id)
-  if (!hasFocusToken(focus, current.id, current.owner) || status?.state === 'minimized') return 'paused'
-  if (matchesWorkspace(identity, current.owner, current.workspace)) return null
-
-  const closed = status?.state === 'closed' || (identity && identity.owner !== current.owner)
-  const reason = closed ? 'closed' : 'confirmation-required'
-  stopObservation(current, reason)
-  return reason
+function discardBinding(binding) {
+  for (const finish of binding.checks.values()) finish(null)
+  binding.watcher.kill()
+  if (targetBinding !== binding) return
+  targetBinding = null
+  stopObservation(observation, 'confirmation-required')
+  const message = { event: 'target-lost', key: binding.key }
+  previewWindow?.webContents.send('eyes:target-lost', binding.key)
+  if (controlSocket && !controlSocket.destroyed) controlSocket.write(JSON.stringify(message) + '\n')
+  else app.quit()
 }
 
-async function startObservation(sessionId, id, owner, target) {
-  const match = sourceIdPattern.exec(id)
-  if (!match || !listed.has(id) || !owner || typeof sessionId !== 'string') return failure('closed')
-  stopObservation(observation)
-  const workspace = workspaceFor(target)
-  const current = {
-    session: sessionId, id, owner, focus: null, workspace,
-    comparisonIdentityKnown: Boolean(target?.path && (!workspaceProduct(target.path) || workspace)),
-  }
-  observation = current
-  const status = await windowState(id)
-  if (observation !== current) return failure('paused')
-  const reason = status.state !== 'ready' ? status.state : status.owner !== owner ? 'closed' : null
-  if (reason) {
-    stopObservation(current, reason)
-    return failure(reason)
-  }
+function cancelBinding() {
+  const pending = pendingBinding
+  pendingBinding = null
+  pending?.watcher.kill()
+}
 
-  if (current.workspace) {
-    const identity = await windowIdentity(id)
-    if (observation !== current) return failure('paused')
-    if (!matchesWorkspace(identity, owner, current.workspace)) {
-      stopObservation(current, 'confirmation-required')
-      return failure('confirmation-required')
-    }
-  }
-
-  const watcher = spawn(stateExecutable, ['--watch', match[1], owner], {
+async function bindTarget(id, owner) {
+  const handle = sourceIdPattern.exec(id)?.[1]
+  const title = listed.get(id)
+  const peer = controlSocket
+  if (!handle || !title || !/^\d+:\d+$/.test(owner)) return failure('closed')
+  if (!peer || peer.destroyed) return failure('unavailable')
+  cancelBinding()
+  const watcher = spawn(stateExecutable, ['--watch', handle, owner], {
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'ignore'],
   })
-  current.watcher = watcher
+  const current = {
+    id, owner, key: randomUUID(), watcher, foreground: false, title, ended: false, checks: new Map(), checkId: 0,
+  }
+  pendingBinding = current
   watcher.stdin.on('error', () => {})
   const lines = createInterface({ input: watcher.stdout, crlfDelay: Infinity })
-  let checkingWatcher = false
-  async function watcherUnavailable() {
-    if (observation !== current || checkingWatcher) return
-    checkingWatcher = true
-    if (current.focus) {
-      current.focus = null
-      publishObservation(current, 'paused')
+  const started = await new Promise((resolve) => {
+    const deadline = setTimeout(() => watcher.kill(), 1500)
+    const finish = (result) => {
+      clearTimeout(deadline)
+      resolve(result)
     }
-    const latest = await windowState(id)
-    const closed = latest.state === 'closed' || (latest.owner && latest.owner !== owner)
-    stopObservation(current, closed ? 'closed' : 'unavailable')
+    function lost(reason) {
+      current.ended = true
+      if (pendingBinding === current) pendingBinding = null
+      discardBinding(current)
+      finish(failure(reason))
+    }
+    lines.on('line', (state) => {
+      if (state.startsWith('check:')) {
+        const [, request, stateName, focus] = state.split(':')
+        current.checks.get(Number(request))?.({ state: stateName, foreground: focus === 'foreground' })
+        return
+      }
+      if (state !== 'foreground' && state !== 'background') {
+        lost(state === 'closed' ? 'closed' : 'unavailable')
+        return
+      }
+      current.foreground = state === 'foreground'
+      syncObservation(current)
+      finish({ ok: true })
+    })
+    watcher.on('error', () => lost('unavailable'))
+    watcher.on('close', () => {
+      lines.close()
+      lost('unavailable')
+    })
+  })
+  if (!started.ok) return started
+  if (pendingBinding !== current || current.ended || controlSocket !== peer || peer.destroyed) {
+    current.watcher.kill()
+    return failure('paused')
   }
+  pendingBinding = null
+  const previous = targetBinding
+  targetBinding = current
+  observationAttempt = null
+  stopObservation(observation)
+  previous?.watcher.kill()
+  return { ok: true, id, owner, title, target: { key: current.key, title } }
+}
 
+function checkBoundWindow(binding) {
+  return new Promise((resolve) => {
+    binding.checkId = (binding.checkId + 1) >>> 0
+    const request = binding.checkId
+    const timeout = setTimeout(() => finish(null), 1500)
+    function finish(status) {
+      clearTimeout(timeout)
+      binding.checks.delete(request)
+      resolve(status)
+    }
+    binding.checks.set(request, finish)
+    binding.watcher.stdin.write(String(request) + '\n', (error) => {
+      if (error) finish(null)
+    })
+  })
+}
+
+async function validateBinding(key, focus) {
+  const binding = targetBinding
+  const peer = controlSocket
+  const current = observation
+  if (!peer || peer.destroyed) return failure('unavailable')
+  if (!key || binding?.key !== key || binding.ended || binding.watcher.exitCode !== null) {
+    return failure('confirmation-required')
+  }
+  const isFocused = () => current && observation === current && current.binding === binding && current.focus === focus
+  if (focus && !isFocused()) return failure('paused')
+  const status = await checkBoundWindow(binding)
+  if (peer !== controlSocket || peer.destroyed) return failure('unavailable')
+  if (binding !== targetBinding || binding.ended) return failure('confirmation-required')
+  if (!status) return failure('unavailable')
+  if (focus && (!isFocused() || !status.foreground)) return failure('paused')
+  return { ok: true, binding, status, peer }
+}
+
+async function matchRememberedWindow(target) {
+  const result = await validateBinding(target?.key)
+  if (!result.ok) return result
+  const { id, owner, title } = result.binding
+  listed.set(id, title)
+  return { ok: true, id, owner, title, target: { key: target.key, title } }
+}
+
+async function startObservation(sessionId, id, owner, key) {
+  const attempt = { sessionId }
+  observationAttempt = attempt
+  const checked = await validateBinding(key)
+  if (observationAttempt !== attempt) return failure('paused')
+  observationAttempt = null
+  if (!checked.ok) return checked
+  const { binding } = checked
+  if (binding !== targetBinding || binding.id !== id || binding.owner !== owner || typeof sessionId !== 'string') {
+    return failure('confirmation-required')
+  }
+  stopObservation(observation)
+  const current = { session: sessionId, binding, focus: null }
+  observation = current
   publishObservation(current, 'paused')
-  lines.on('line', (state) => {
-    if (observation !== current || checkingWatcher) return
-    if (state === 'unavailable') {
-      void watcherUnavailable()
-      return
-    }
-    if (state !== 'foreground' && state !== 'background') {
-      stopObservation(current, state)
-      return
-    }
-    const foreground = state === 'foreground'
-    if (Boolean(current.focus) === foreground) return
-    current.focus = foreground ? randomUUID() : null
-    publishObservation(current, foreground ? 'active' : 'paused')
-  })
-  watcher.on('error', watcherUnavailable)
-  watcher.on('close', () => {
-    lines.close()
-    void watcherUnavailable()
-  })
+  syncObservation(binding)
   return { ok: true }
 }
 
@@ -299,7 +304,7 @@ function confirmPreviewClose(event) {
 }
 
 const ready = app.whenReady().then(() => {
-  if (!address || !token) {
+  if (!tokenPattern.test(token)) {
     app.quit()
     return
   }
@@ -325,21 +330,18 @@ const ready = app.whenReady().then(() => {
     }
   })
 
-  registerIpc('eyes:authorize', async (id, remember = false) => {
-    const title = listed.get(id)?.trim()
-    if (!title) return failure('closed')
-    const status = await windowState(id)
-    if (status.state !== 'ready') return failure(status.state)
-    if (!remember) return { ok: true, owner: status.owner }
-
-    const identity = await windowIdentity(id)
-    const target = identity?.owner === status.owner ? {
-      title: identity.title, path: identity.path, windowClass: identity.windowClass,
-    } : null
-    return { ok: true, owner: status.owner, target }
+  registerIpc('eyes:bind', bindTarget)
+  registerIpc('eyes:cancel-binding', () => {
+    observationAttempt = null
+    cancelBinding()
+    return { ok: true }
   })
-  registerIpc('eyes:match-target', (target) =>
-    matchRememberedWindow(target).catch(() => failure('unavailable')))
+  registerIpc('eyes:authorize', async (id) => {
+    if (!listed.has(id)) return failure('closed')
+    const status = await windowState(id)
+    return status.owner ? { ok: true, owner: status.owner } : failure(status.state)
+  })
+  registerIpc('eyes:match-target', matchRememberedWindow)
   registerIpc('eyes:observation-preference', (preference) => {
     publishPreference(preference)
     return { ok: true }
@@ -355,46 +357,40 @@ const ready = app.whenReady().then(() => {
 
   registerIpc('eyes:observe', startObservation)
   registerIpc('eyes:stop-observation', (sessionId, reason) => {
+    if (observationAttempt?.sessionId === sessionId) observationAttempt = null
     if (observation?.session === sessionId) stopObservation(observation, reason === 'closed' ? reason : undefined)
     return { ok: true }
   })
 
-  registerIpc('eyes:capture', async (id, owner, focus, maxEdge, compareFrames) => {
+  registerIpc('eyes:capture', async (id, owner, key, focus, maxEdge) => {
     const match = sourceIdPattern.exec(id)
-    if (!match || !listed.has(id) || !owner) return failure('closed')
-    if (focus && !hasFocusToken(focus, id, owner)) return failure('paused')
+    if (!match || !key || !owner) return failure('closed')
     if (maxEdge !== 1280 && maxEdge !== 1600) return failure('capture-unavailable')
 
+    const before = await validateBinding(key, focus)
+    if (!before.ok) return before
+    if (before.binding.id !== id || before.binding.owner !== owner) return failure('confirmation-required')
+    if (before.status.state !== 'ready') return failure(before.status.state)
     const current = focus ? observation : null
-    if (current && compareFrames && !current.comparisonIdentityKnown) {
-      stopObservation(current, 'confirmation-required')
-      return failure('confirmation-required')
-    }
-    if (current?.workspace) {
-      const reason = await checkObservationWorkspace(current, focus)
-      if (reason) return failure(reason)
-    }
 
     try {
       const { stdout } = await execFileAsync(captureExecutable, [
         match[1], owner, String(maxEdge), focus ? 'foreground' : 'window',
-      ], { encoding: 'buffer', timeout: 4000, maxBuffer: 10 * 1024 * 1024, windowsHide: true })
-      if (!listed.has(id)) return failure('closed')
-      if (focus && !hasFocusToken(focus, id, owner)) return failure('paused')
+      ], { encoding: 'buffer', timeout: 4000, maxBuffer: 10 * 1024 * 1024, windowsHide: true,
+        signal: before.peer.captureSignal.signal })
+      const after = await validateBinding(key, focus)
+      if (!after.ok) return after
+      if (after.status.state !== 'ready') return failure(after.status.state)
+      if (after.peer !== before.peer) return failure('paused')
       if (stdout.length >= 24 && stdout.subarray(0, 8).equals(pngSignature)) {
-        if (current?.workspace) {
-          const reason = await checkObservationWorkspace(current, focus)
-          if (reason) return failure(reason)
-        }
-        // Only the capture process and workspace checks can vouch for an observation frame.
         const scope = current ? { session: current.session, focus } : undefined
-        return { ok: true, png: stdout, scope }
+        return { ok: true, png: stdout, scope, key }
       }
       const reason = stdout.toString('utf8').trim()
       return failure(['closed', 'minimized', 'unavailable', 'paused'].includes(reason)
         ? reason : 'capture-unavailable')
     } catch {
-      return failure(focus && !hasFocusToken(focus, id, owner) ? 'paused' : 'capture-unavailable')
+      return failure('capture-unavailable')
     }
   })
 
@@ -440,8 +436,9 @@ function showPreview() {
   destroyPreviewTray()
 }
 
-async function handleControl(command) {
+async function handleControl(command, peer) {
   await ready
+  if (controlSocket !== peer || peer.destroyed || quitting) return failure('unavailable')
   if (!previewWindow || previewWindow.isDestroyed()) return failure('unavailable')
   const contents = previewWindow.webContents
   switch (command.type) {
@@ -456,7 +453,7 @@ async function handleControl(command) {
       return { ok: true }
     case 'capture':
       return contents.executeJavaScript(
-        'window.captureForPet(' + JSON.stringify(command.destination) + ')',
+        'window.captureForPet(' + JSON.stringify(command.target) + ',' + JSON.stringify(command.destination) + ')',
       )
     case 'observe-restore':
       return contents.executeJavaScript(
@@ -464,6 +461,10 @@ async function handleControl(command) {
           + ',' + Boolean(command.wait) + ')',
       )
     case 'observe-control':
+      if (command.action === 'stop') {
+        observationAttempt = null
+        cancelBinding()
+      }
       return contents.executeJavaScript('window.controlObservation(' + JSON.stringify(command.action) + ')')
     case 'observe-sample':
       if (!command.focus || command.focus !== observation?.focus) return failure('paused')
@@ -474,14 +475,16 @@ async function handleControl(command) {
     case 'observe-confirm': {
       const current = observation
       if (!command.focus || command.focus !== current?.focus) return failure('paused')
-      if (current.workspace) {
-        const reason = await checkObservationWorkspace(current, command.focus)
-        if (reason) return failure(reason)
-      }
-      const status = await windowState(current.id)
-      return status.foreground && status.owner === current.owner && hasFocusToken(command.focus, current.id, current.owner)
-        ? { ok: true } : failure('paused')
+      const result = await validateBinding(current.binding.key, command.focus)
+      return result.ok ? { ok: true } : result
     }
+    case 'capture-confirm': {
+      const result = await validateBinding(command.key)
+      return result.ok ? { ok: true } : result
+    }
+    case 'shutdown':
+      app.quit()
+      return { ok: true }
     case 'observation-record':
       contents.send('eyes:observation-record', command.record)
       return { ok: true }
@@ -494,30 +497,63 @@ async function handleControl(command) {
   }
 }
 
-if (address && token) {
-  const channel = createConnection(address)
-  controlSocket = channel
-  channel.once('connect', () => channel.write(JSON.stringify({ token }) + '\n'))
-  channel.on('error', () => app.quit())
-  channel.on('close', () => app.quit())
-  const control = createInterface({ input: channel, crlfDelay: Infinity })
-  control.on('line', (line) => {
-    let command
-    try {
-      command = JSON.parse(line)
-    } catch {
-      return
-    }
-    if (typeof command?.id !== 'string') return
-    const reply = (result) => {
-      if (!channel.destroyed) channel.write(JSON.stringify({ id: command.id, result }) + '\n')
-    }
-    handleControl(command).then(reply, () => reply(failure('unavailable')))
+if (tokenPattern.test(token)) {
+  const startupDeadline = setTimeout(() => app.quit(), 12_000)
+  const server = createServer((peer) => {
+    const captureSignal = new AbortController()
+    peer.captureSignal = captureSignal
+    peer.once('close', () => {
+      captureSignal.abort()
+      if (controlSocket !== peer) return
+      controlSocket = null
+      if (quitting) return
+      observationAttempt = null
+      cancelBinding()
+      stopObservation(observation)
+      if (!targetBinding) {
+        app.quit()
+        return
+      }
+      detachCleanup = ready.then(() => {
+        if (!previewWindow || previewWindow.isDestroyed()) return
+        if (!controlSocket) minimizePreviewToTray()
+        return previewWindow.webContents.executeJavaScript('window.disconnectController()')
+      }).catch(() => app.quit())
+    })
+    void connectPeer(peer, token, {
+      server: true,
+      admit() {
+        if (controlSocket || quitting) return false
+        clearTimeout(startupDeadline)
+        controlSocket = peer
+        return true
+      },
+      async receive(command) {
+        if (typeof command?.id !== 'string') return
+        const reply = (result) => {
+          if (controlSocket === peer && !peer.destroyed) peer.write(JSON.stringify({ id: command.id, result }) + '\n')
+        }
+        try {
+          await detachCleanup
+          if (controlSocket !== peer || peer.destroyed || quitting) return
+          reply(await handleControl(command, peer))
+        } catch {
+          reply(failure('unavailable'))
+        }
+      },
+    })
   })
+  server.once('error', () => app.quit())
+  server.listen(addressFor(token))
   app.once('before-quit', () => {
     quitting = true
+    clearTimeout(startupDeadline)
     destroyPreviewTray()
+    cancelBinding()
     stopObservation(observation)
-    channel.destroy()
+    targetBinding?.watcher.kill()
+    controlSocket?.captureSignal.abort()
+    controlSocket?.destroy()
+    server.close()
   })
 }

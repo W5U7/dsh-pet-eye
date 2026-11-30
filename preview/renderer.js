@@ -46,7 +46,6 @@ const messages = {
   minimized: '窗口已最小化，请恢复后再预览。',
   'capture-unavailable': '未能无边框采集这个窗口，请重试或选择其他窗口。',
   unavailable: '未能取得窗口画面，请重试。',
-  ambiguous: '需要重新确认。有多个符合条件的窗口。',
   'confirmation-required': '需要重新确认。请选择要观察的窗口。',
 }
 
@@ -225,7 +224,7 @@ async function loadWindows(automatic = false) {
 
 async function captureFrame({ forPet = false, focus, watch, policy } = {}) {
   if (busy || !selection?.owner) return { ok: false, reason: 'unavailable' }
-  const { id, owner } = selection
+  const { id, owner, target: bound } = selection
   const turn = ++revision
   const frame = watch ? document.createElement('canvas') : canvas
   const isCurrent = () => turn === revision && (!watch || (watching === watch && watch.focus === focus))
@@ -239,9 +238,10 @@ async function captureFrame({ forPet = false, focus, watch, policy } = {}) {
   let bitmap
   let reason = 'capture-unavailable'
   try {
-    const result = await window.windowPreview.capture(id, owner, focus, forPet || watch ? 1600 : 1280, policy?.compareFrames)
+    const result = await window.windowPreview.capture(id, owner, bound?.key, focus, forPet || watch ? 1600 : 1280)
     if (!isCurrent()) return { ok: false, reason: 'paused' }
     if (result.ok) {
+      if (result.key !== bound?.key) return { ok: false, reason: 'confirmation-required' }
       const { scope } = result
       if (watch && (scope?.session !== watch.session || scope.focus !== focus)) {
         return { ok: false, reason: 'paused' }
@@ -262,7 +262,7 @@ async function captureFrame({ forPet = false, focus, watch, policy } = {}) {
       frameSize.textContent = canvas.width + ' × ' + canvas.height
       status.textContent = '已取得一帧。'
       return forPet
-        ? exportFrame({ frameId: crypto.randomUUID(), jpeg: encodeFrameJpeg(frame) })
+        ? exportFrame({ frameId: crypto.randomUUID(), jpeg: encodeFrameJpeg(frame), key: result.key })
         : { ok: true }
     }
     reason = result.reason
@@ -293,6 +293,7 @@ async function captureFrame({ forPet = false, focus, watch, policy } = {}) {
 target.addEventListener('change', () => {
   revision++
   cancelRestore()
+  void window.windowPreview.cancelBinding().catch(() => {})
   saveObservationPreference({ target: null, observing: false })
   stopWatching()
   clearRecent()
@@ -305,7 +306,9 @@ target.addEventListener('change', () => {
   if (!selection) return
 
   const current = selection
-  current.checked = window.windowPreview.authorize(id, true).then((result) => {
+  void window.windowPreview.authorize(id).then(async (authorized) => {
+    if (!authorized.ok || selection !== current) return authorized
+    const result = await window.windowPreview.bind(id, authorized.owner)
     if (selection === current) {
       if (result.ok) {
         current.owner = result.owner
@@ -339,7 +342,7 @@ async function startWatching(restoring = false, pickerVersion) {
   watching = current
   observeStatus.textContent = '回到所选窗口后开始观察。'
   updateControls()
-  const result = await window.windowPreview.observe(current.session, selection.id, selection.owner, selection.target)
+  const result = await window.windowPreview.observe(current.session, selection.id, selection.owner, selection.target?.key)
     .catch(() => ({ ok: false, reason: 'unavailable' }))
   if (watching !== current || (pickerVersion !== undefined && !isCurrentTargetPicker(pickerVersion))) {
     if (watching === current) void stopWatching()
@@ -361,6 +364,7 @@ async function stopByUser(saveStop = false) {
   targetPickerBusy = false
   if (targetDialog.open) targetDialog.close()
   cancelRestore()
+  const cancellingBinding = window.windowPreview.cancelBinding().catch(() => {})
   const stopping = stopWatching('已停止观察。')
   observeStatus.textContent = '已停止观察。'
   try {
@@ -368,6 +372,7 @@ async function stopByUser(saveStop = false) {
     const [result] = await Promise.all([
       stopping,
       saveStop ? saveObservationPreference({ observing: false }) : pendingObservationPreference,
+      cancellingBinding,
     ])
     return result
   } finally {
@@ -419,7 +424,8 @@ function observationStatus() {
 }
 
 window.restoreObservation = async (remembered, next, wait) => {
-  if (watching) return observationStatus()
+  if (watching) return selection?.target?.key === remembered?.key
+    ? observationStatus() : { ok: false, reason: 'confirmation-required' }
   window.setVisionDestination(next)
   const version = restoreVersion
   const current = selection
@@ -428,7 +434,7 @@ window.restoreObservation = async (remembered, next, wait) => {
   if (version !== restoreVersion || selection !== current || watching) return { ok: false, reason: 'paused' }
   if (!result.ok) {
     if (wait) {
-      restorePending = true
+      restorePending = result.reason === 'unavailable'
       observeStatus.textContent = messages[result.reason] || '等待目标窗口…'
       updateControls()
     }
@@ -450,7 +456,7 @@ function selectAuthorizedWindow(result) {
   }
   target.disabled = false
   target.value = result.id
-  selection = { id: result.id, owner: result.owner, target: result.target, checked: Promise.resolve(result) }
+  selection = { id: result.id, owner: result.owner, target: result.target }
   describeSelection()
   updateControls()
 }
@@ -484,8 +490,11 @@ window.setVisionDestination = (next) => {
   if (destination?.endpoint === next?.endpoint && destination?.model === next?.model) return
   revision++
   cancelRestore()
-  if (destination && watching) saveObservationPreference({ observing: false })
-  clearSelection()
+  if (destination && watching) {
+    saveObservationPreference({ observing: false })
+    stopWatching()
+  }
+  clearRecent()
   clearFrame()
   describeSelection()
   destination = next
@@ -495,17 +504,47 @@ window.setVisionDestination = (next) => {
   updateControls()
 }
 
-window.captureForPet = async (next) => {
+window.captureForPet = async (remembered, next) => {
   window.setVisionDestination(next)
-  const current = selection
-  const selectionRequired = { ok: false, reason: 'selection-required' }
-  if (!destination || !current || current.id !== target.value) return selectionRequired
-  const result = await current.checked
-  if (selection !== current) return selectionRequired
+  if (!destination) return { ok: false, reason: 'vision-required' }
+  if (!remembered?.key) return { ok: false, reason: 'selection-required' }
+  const version = revision
+  const result = await window.windowPreview.matchTarget(remembered)
   if (!result.ok) return result
+  if (revision !== version || selection?.target?.key !== result.target.key) {
+    return { ok: false, reason: 'confirmation-required' }
+  }
   lookStatus.textContent = '正在采集所选窗口…'
   return captureFrame({ forPet: true })
 }
+
+window.disconnectController = () => {
+  revision++
+  targetPickerVersion++
+  targetPickerBusy = false
+  if (targetDialog.open) targetDialog.close()
+  cancelRestore()
+  if (selection && !selection.target) clearSelection()
+  if (watching) {
+    discardComparisonFrames(watching.session)
+    watching = null
+  }
+  clearRecent()
+  clearFrame()
+  destination = null
+  destinationLabel.textContent = '等待 DSH 连接。'
+  observeStatus.textContent = observeHint
+  updateControls()
+}
+
+window.windowPreview.onTargetLost((key) => {
+  if (selection?.target?.key !== key) return
+  revision++
+  clearSelection()
+  clearFrame()
+  status.textContent = observeStatus.textContent = messages['confirmation-required']
+  updateControls()
+})
 
 function isCurrentTargetPicker(version) {
   return version === targetPickerVersion && targetDialog.open
@@ -561,7 +600,10 @@ targetForm.addEventListener('submit', async (event) => {
   const title = targetChoice.selectedOptions[0].text
   targetPickerBusy = true
   updateTargetPicker()
-  const result = await window.windowPreview.authorize(id, true).catch(() => null)
+  const authorized = await window.windowPreview.authorize(id).catch(() => null)
+  if (!isCurrentTargetPicker(version)) return
+  const result = authorized?.ok && destination
+    ? await window.windowPreview.bind(id, authorized.owner).catch(() => null) : authorized
   if (!isCurrentTargetPicker(version)) return
 
   if (!result?.ok || !destination) {

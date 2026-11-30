@@ -1,11 +1,12 @@
 import { spawn } from 'node:child_process'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
-import { createServer } from 'node:net'
+import { createConnection } from 'node:net'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { createInterface } from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import control from '../preview/control-channel.cjs'
 
 const previewApp = fileURLToPath(new URL('../preview/', import.meta.url))
 const windowState = fileURLToPath(new URL('../native/bin/window-state.exe', import.meta.url))
@@ -21,146 +22,100 @@ function isFile(path) {
   }
 }
 
-export function createPreviewLauncher({ onClose = () => {}, onObservation = () => {}, onPreference = () => {} } = {}) {
-  let child = null
-  let starting = null
+export function createPreviewLauncher({ getToken, onClose = () => {}, onObservation = () => {},
+  onPreference = () => {}, onTargetLost = () => {} }) {
+  let opening = null
   let channel = null
   let disposed = false
-  let cancelStart = null
   let generation = 0
   const pending = new Map()
 
-  function start(electron) {
-    const address = '\\\\.\\pipe\\dsh-pet-eyes-' + randomUUID()
-    const token = randomBytes(24).toString('hex')
-    let launched = null
-    let cancelled = false
-
-    return new Promise((resolve) => {
-      const server = createServer((peer) => {
-        peer.setTimeout(6000, () => peer.destroy())
-        peer.on('error', () => peer.destroy())
-        const lines = createInterface({ input: peer, crlfDelay: Infinity })
-        let authenticated = false
-        lines.on('line', (line) => {
-          try {
-            const reply = JSON.parse(line)
-            if (!authenticated) {
-              if (cancelled || disposed || channel || reply?.token !== token) {
-                peer.destroy()
-                return
-              }
-              authenticated = true
-              peer.setTimeout(0)
-              channel = peer
-              settle({ ok: true, alreadyOpen: false })
-              return
-            }
-            if (reply?.event === 'observation') {
-              if (channel === peer && ['active', 'paused', 'stopped'].includes(reply.state)
-                && typeof reply.session === 'string'
-                && (reply.state !== 'active' || typeof reply.focus === 'string')) onObservation(reply)
-              return
-            }
-            if (reply?.event === 'observation-preference') {
-              if (channel === peer) onPreference(reply)
-              return
-            }
-            pending.get(reply?.id)?.(reply.result ?? unavailable)
-          } catch {
-            peer.destroy()
-          }
-        })
-        peer.once('close', () => {
-          lines.close()
-          if (channel === peer && child === launched) {
-            launched?.kill()
-            stop()
-          }
-        })
-      })
-
-      function settle(result) {
-        if (cancelStart === cancel) cancelStart = null
-        clearTimeout(deadline)
-        if (server.listening) server.close()
-        resolve(result)
-      }
-
-      function cancel() {
-        cancelled = true
-        settle(startFailed)
-      }
-
-      function stop() {
-        if (launched && child === launched) {
-          child = null
-          channel?.destroy()
-          channel = null
-          for (const reply of pending.values()) reply(unavailable)
-          onClose()
-        }
-        settle(startFailed)
-      }
-
-      const deadline = setTimeout(() => {
-        launched?.kill()
-        stop()
-      }, 8000)
-
-      cancelStart = cancel
-      server.once('error', stop)
-      server.listen(address, () => {
-        if (cancelled || disposed) {
-          stop()
-          return
-        }
-        const env = { ...process.env, DSH_PET_EYES_PIPE: address, DSH_PET_EYES_CHANNEL: token }
-        for (const key of Object.keys(env)) {
-          if (key.toUpperCase() === 'ELECTRON_RUN_AS_NODE') delete env[key]
-        }
-        try {
-          launched = spawn(electron, [previewApp], { env, stdio: 'ignore' })
-          child = launched
-          launched.once('exit', stop)
-          launched.once('error', stop)
-        } catch {
-          stop()
-        }
-      })
-    })
+  function disconnect(socket, notify = true) {
+    if (channel !== socket) return
+    channel = null
+    for (const reply of pending.values()) reply(unavailable)
+    if (notify) onClose()
   }
 
-  async function open() {
-    if (disposed || process.platform !== 'win32') {
-      return { ok: false, error: 'windows-required' }
+  async function connect(token, attempt) {
+    const socket = createConnection(control.addressFor(token))
+    const authenticated = await control.connectPeer(socket, token, { receive(reply) {
+      if (channel !== socket) return
+      if (reply?.event === 'observation' && typeof reply.session === 'string'
+        && ['active', 'paused', 'stopped'].includes(reply.state)
+        && (reply.state !== 'active' || typeof reply.focus === 'string')) {
+        onObservation(reply)
+      } else if (reply?.event === 'observation-preference') {
+        onPreference(reply)
+      } else if (reply?.event === 'target-lost') {
+        onTargetLost(reply.key)
+      } else {
+        pending.get(reply?.id)?.(reply.result ?? unavailable)
+      }
+    } })
+    if (!authenticated || socket.destroyed || disposed || attempt !== generation) {
+      socket.destroy()
+      return false
     }
-    if (starting) return starting
-    if (child && channel) return { ok: true, alreadyOpen: true }
+    channel = socket
+    socket.once('close', () => disconnect(socket))
+    return true
+  }
+
+  async function openExistingOrStart(launch, attempt) {
+    const token = await getToken()
+    if (!control.tokenPattern.test(token) || attempt !== generation || disposed) return startFailed
+    if (await connect(token, attempt)) return { ok: true, alreadyOpen: true }
+    if (attempt !== generation || disposed) return startFailed
+    if (!launch) return { ok: false, reason: 'no-binding' }
 
     const dshHome = process.env.DSH_HOME || join(homedir(), '.dsh')
     const electron = [
       process.env.DSH_PET_ELECTRON_PATH,
       join(dshHome, 'electron', 'electron.exe'),
     ].find((path) => path && isFile(path))
-
     if (!electron) return { ok: false, error: 'electron-missing' }
     if (!isFile(windowState) || !isFile(windowCapture)) return { ok: false, error: 'window-state-missing' }
 
-    const attempt = start(electron)
-    starting = attempt
+    const env = { ...process.env, DSH_PET_EYES_CHANNEL: token }
+    for (const key of Object.keys(env)) {
+      if (key.toUpperCase() === 'ELECTRON_RUN_AS_NODE') delete env[key]
+    }
+    const child = spawn(electron, [previewApp], { env, detached: true, windowsHide: true, stdio: 'ignore' })
+    let spawnFailed = false
+    child.once('error', () => { spawnFailed = true })
+    child.unref()
+    const deadline = Date.now() + 8000
+    while (!spawnFailed && Date.now() < deadline && attempt === generation && !disposed) {
+      await delay(100)
+      if (attempt === generation && !disposed && await connect(token, attempt)) {
+        return { ok: true, alreadyOpen: false }
+      }
+    }
+    return startFailed
+  }
+
+  async function open(launch) {
+    if (disposed || process.platform !== 'win32') return { ok: false, error: 'windows-required' }
+    if (channel && !channel.destroyed) return { ok: true, alreadyOpen: true }
+    if (opening) {
+      const result = await opening
+      return launch && result.reason === 'no-binding' ? open(true) : result
+    }
+    const attempt = openExistingOrStart(launch, generation).catch(() => startFailed)
+    opening = attempt
     try {
       return await attempt
     } finally {
-      if (starting === attempt) starting = null
+      if (opening === attempt) opening = null
     }
   }
 
-  async function command(type, data, signal, launch = false) {
+  async function command(type, data, signal, connection) {
     if (signal?.aborted || disposed) return unavailable
     const attempt = generation
-    if (launch) {
-      const opened = await open()
+    if (connection) {
+      const opened = await open(connection === 'launch')
       if (!opened.ok) return opened
     }
     const socket = channel
@@ -188,17 +143,22 @@ export function createPreviewLauncher({ onClose = () => {}, onObservation = () =
     })
   }
 
-  function dismiss() {
+  function detach() {
     generation++
+    opening = null
     const socket = channel
-    const launched = child
-    channel = null
-    child = null
-    cancelStart?.()
-    starting = null
-    socket?.destroy()
-    launched?.kill()
-    for (const reply of pending.values()) reply(unavailable)
+    if (!socket) return
+    disconnect(socket, false)
+    socket.destroy()
+  }
+
+  function dismiss() {
+    const socket = channel
+    if (socket && !socket.destroyed) {
+      socket.end(JSON.stringify({ id: randomUUID(), type: 'shutdown' }) + '\n')
+      disconnect(socket, false)
+    }
+    detach()
   }
 
   function beginObservation(frameId, mode) {
@@ -219,17 +179,19 @@ export function createPreviewLauncher({ onClose = () => {}, onObservation = () =
     beginObservation,
     close() {
       disposed = true
-      dismiss()
+      detach()
     },
-    capture: (destination, signal) => command('capture', { destination }, signal),
+    capture: (target, destination, signal) => command('capture', { target, destination }, signal, 'existing'),
+    confirmCapture: (key, signal) => command('capture-confirm', { key }, signal),
     restoreObservation: (target, destination, wait, signal) =>
-      command('observe-restore', { target, destination, wait }, signal, true),
-    controlObservation: (action, signal) => channel
-      ? command('observe-control', { action }, signal)
-      : Promise.resolve({ ok: true, state: 'unselected' }),
+      command('observe-restore', { target, destination, wait }, signal, 'existing'),
+    async controlObservation(action, signal) {
+      const result = await command('observe-control', { action }, signal, 'existing')
+      return result.reason === 'no-binding' ? { ok: true, state: 'unselected' } : result
+    },
     sampleObservation: (focus, policy, signal) => command('observe-sample', { focus, policy }, signal),
     confirmObservation: (focus, signal) => command('observe-confirm', { focus }, signal),
-    configure: (destination, reveal = false) => command('configure', { destination, reveal }, undefined, reveal),
+    configure: (destination, reveal = false) => command('configure', { destination, reveal }, undefined, reveal ? 'launch' : undefined),
     chooseTarget: (destination, signal) => command('choose-target', { destination }, signal, true),
     notify: (message, reveal) => command('notify', { message, reveal }),
   }

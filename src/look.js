@@ -18,7 +18,7 @@ const visionErrors = {
 export function createLook({ resolve, preview, pet }) {
   let active = null
 
-  async function run(petId) {
+  async function run(petId, target) {
     if (active) {
       void preview.notify('正在分析上一张截图，请稍等。', true)
       return
@@ -47,8 +47,9 @@ export function createLook({ resolve, preview, pet }) {
         return
       }
 
-      const captured = await preview.capture(destination, signal)
+      const captured = await preview.capture(target, destination, signal)
       if (signal.aborted) return
+      if (captured.reason === 'confirmation-required' || captured.reason === 'no-binding') return captured
       const jpeg = captured.jpeg
       if (!captured.ok || !validJpeg(jpeg)) {
         await inform(captureErrors[captured.reason] || captureErrors.unavailable)
@@ -57,6 +58,8 @@ export function createLook({ resolve, preview, pet }) {
 
       const waiting = await inform('正在让视觉模型看这一帧…', false)
       if (!waiting?.ok || signal.aborted) return
+      const confirmed = await preview.confirmCapture(captured.key, signal)
+      if (signal.aborted || !confirmed.ok) return confirmed
       finish = preview.beginObservation(captured.frameId, 'manual')
       const result = await analyzeWindow(settings, jpeg, signal)
       if (signal.aborted) return
