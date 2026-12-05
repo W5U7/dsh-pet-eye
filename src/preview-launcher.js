@@ -21,7 +21,10 @@ function isFile(path) {
   }
 }
 
-export function createPreviewLauncher({ onClose = () => {}, onObservation = () => {} } = {}) {
+export function createPreviewLauncher({
+  onClose = () => {}, onObservation = () => {}, onSelection = () => {}, onTargetLost = () => {},
+  onManualStop = () => {},
+} = {}) {
   let child = null
   let starting = null
   let channel = null
@@ -41,6 +44,7 @@ export function createPreviewLauncher({ onClose = () => {}, onObservation = () =
         peer.setTimeout(6000, () => peer.destroy())
         peer.on('error', () => peer.destroy())
         const lines = createInterface({ input: peer, crlfDelay: Infinity })
+        lines.on('error', () => peer.destroy())
         let authenticated = false
         lines.on('line', (line) => {
           try {
@@ -56,13 +60,20 @@ export function createPreviewLauncher({ onClose = () => {}, onObservation = () =
               settle({ ok: true, alreadyOpen: false })
               return
             }
-            if (reply?.event === 'observation') {
-              if (channel === peer && ['active', 'paused', 'stopped'].includes(reply.state)
-                && typeof reply.session === 'string'
-                && (reply.state !== 'active' || typeof reply.focus === 'string')) onObservation(reply)
-              return
+            if (channel !== peer) return
+            if (reply?.event === 'observation' && typeof reply.session === 'string'
+              && ['active', 'paused', 'stopped'].includes(reply.state)
+              && (reply.state !== 'active' || typeof reply.focus === 'string')) {
+              onObservation(reply)
+            } else if (reply?.event === 'target-selection') {
+              onSelection(reply.key)
+            } else if (reply?.event === 'target-lost') {
+              onTargetLost(reply.key)
+            } else if (reply?.event === 'manual-stop') {
+              onManualStop()
+            } else {
+              pending.get(reply?.id)?.(reply.result ?? unavailable)
             }
-            pending.get(reply?.id)?.(reply.result ?? unavailable)
           } catch {
             peer.destroy()
           }
@@ -116,7 +127,7 @@ export function createPreviewLauncher({ onClose = () => {}, onObservation = () =
           if (key.toUpperCase() === 'ELECTRON_RUN_AS_NODE') delete env[key]
         }
         try {
-          launched = spawn(electron, [previewApp], { env, stdio: 'ignore' })
+          launched = spawn(electron, [previewApp], { env, windowsHide: true, stdio: 'ignore' })
           child = launched
           launched.once('exit', stop)
           launched.once('error', stop)
@@ -192,8 +203,14 @@ export function createPreviewLauncher({ onClose = () => {}, onObservation = () =
     child = null
     cancelStart?.()
     starting = null
-    socket?.destroy()
-    launched?.kill()
+    if (socket && launched) {
+      const deadline = setTimeout(() => launched.kill(), 1500)
+      deadline.unref()
+      launched.once('exit', () => clearTimeout(deadline))
+      socket.destroy()
+    } else {
+      launched?.kill()
+    }
     for (const reply of pending.values()) reply(unavailable)
   }
 
@@ -217,10 +234,15 @@ export function createPreviewLauncher({ onClose = () => {}, onObservation = () =
       disposed = true
       dismiss()
     },
-    capture: (destination, signal) => command('capture', { destination }, signal),
+    capture: (key, destination, signal) => command('capture', { key, destination }, signal),
+    confirmCapture: (key, signal) => command('capture-confirm', { key }, signal),
+    controlObservation: (action, signal) => channel
+      ? command('observe-control', { action }, signal)
+      : Promise.resolve({ ok: true, state: 'unselected' }),
     sampleObservation: (focus, policy, signal) => command('observe-sample', { focus, policy }, signal),
     confirmObservation: (focus, signal) => command('observe-confirm', { focus }, signal),
     configure: (destination, reveal = false) => command('configure', { destination, reveal }, undefined, reveal),
+    chooseTarget: (destination, signal) => command('choose-target', { destination }, signal, true),
     notify: (message, reveal) => command('notify', { message, reveal }),
   }
 }

@@ -6,17 +6,22 @@ export const defaultRequestIntervalMs = 60_000
 export function createObserver({
   preview, resolve, pet, petId, manualActive, enabled,
   getRequestIntervalMs = () => defaultRequestIntervalMs,
+  getCompareFrames = () => false,
 }) {
   let session = null
   let focus = null
   let active = null
   let timer = null
 
+  function cancelPending() {
+    active?.abort()
+  }
+
   function setFocus(next) {
     if (focus === next) return
     focus = next
     clearTimeout(timer)
-    active?.abort()
+    cancelPending()
     if (focus && !active) timer = setTimeout(tick, 0)
   }
 
@@ -45,11 +50,12 @@ export function createObserver({
 
     const controller = new AbortController()
     const { signal } = controller
+    const compareFrames = getCompareFrames()
     active = controller
     let finish
     let replyText
     let replyAt
-    const canContinue = () => !signal.aborted && !manualActive() && enabled()
+    const canContinue = () => !signal.aborted && !manualActive() && enabled() && compareFrames === getCompareFrames()
     const requestDue = () => current.lastRequest === null
       || performance.now() - current.lastRequest >= getRequestIntervalMs()
 
@@ -60,9 +66,13 @@ export function createObserver({
     try {
       if (!canContinue()) return
       const frame = await preview.sampleObservation(expectedFocus, {
-        sendImage: requestDue(), sentFrame: current.sentFrame,
+        sendImage: requestDue(), sentFrame: current.sentFrame, compareFrames,
       }, signal)
       if (!canContinue() || !frame.ok || typeof frame.frameId !== 'string' || !validJpeg(frame.jpeg)) return
+      const matchesScope = (scope) => scope?.session === current.id && scope.focus === expectedFocus
+      if (!matchesScope(frame.scope)) return
+      const beforeJpeg = compareFrames ? frame.beforeJpeg : undefined
+      if (compareFrames && (!validJpeg(beforeJpeg) || !matchesScope(frame.beforeScope))) return
       const { settings } = await resolve()
       const destination = visionDestination(settings)
       if (!destination
@@ -73,7 +83,7 @@ export function createObserver({
       current.lastRequest = performance.now()
       current.sentFrame = frame.frameId
       finish = preview.beginObservation(frame.frameId, 'continuous')
-      const result = await analyzeWindow(settings, frame.jpeg, signal)
+      const result = await analyzeWindow(settings, frame.jpeg, signal, beforeJpeg)
       if (!canContinue()) return
       replyAt = Date.now()
       if (!result.ok) {
@@ -98,5 +108,5 @@ export function createObserver({
     }
   }
 
-  return { update, stop }
+  return { update, stop, cancelPending }
 }

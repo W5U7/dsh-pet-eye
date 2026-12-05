@@ -1,6 +1,6 @@
 {
   "name": "dsh-pet-eyes",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "为 DeepSeek Harness 桌宠提供可选的屏幕观察能力",
   "type": "module",

@@ -394,6 +394,8 @@ window.__ModuleLoader__.load({
           setObservation(result)
           if (body.requestIntervalMs !== undefined) {
             setNotice({ section: 'preview', tone: 'success', text: '模型请求间隔已保存。' })
+          } else if (body.compareFrames !== undefined) {
+            setNotice({ section: 'preview', tone: 'success', text: '画面对比设置已保存。' })
           }
         } catch (error) {
           setNotice({ section: 'preview', tone: 'error', text: error.message })
@@ -482,7 +484,7 @@ window.__ModuleLoader__.load({
             h('div', null,
               h('h2', { className: 'eyes-heading', id: 'dsh-eyes-preview-title' }, '窗口预览'),
               h('p', { className: 'eyes-description', id: 'dsh-eyes-observation-description' },
-                '开启后可选择要观察的窗口。单次查看和连续观察会按需向当前视觉模型发送所选窗口的一帧。'),
+                '开启后可选择要观察的窗口。发起分析时会将所选窗口的画面发送给当前视觉模型。'),
               h('label', { className: 'eyes-observation-toggle' },
                 h('input', {
                   type: 'checkbox', role: 'switch', checked: enabled,
@@ -517,6 +519,19 @@ window.__ModuleLoader__.load({
               const label = interval === observation.defaultRequestIntervalMs ? duration + '（默认）' : duration
               return h('option', { key: interval, value: interval }, label)
             })),
+          ),
+          h('div', null,
+            h('label', { className: 'eyes-observation-toggle' },
+              h('input', {
+                type: 'checkbox', role: 'switch', checked: observation?.compareFrames === true,
+                disabled: !observation || pending !== null,
+                onChange: (event) => updateObservation({ compareFrames: event.target.checked }),
+                'aria-describedby': 'dsh-eyes-compare-description',
+              }),
+              '对比前后画面',
+            ),
+            h('p', { className: 'eyes-description', id: 'dsh-eyes-compare-description' },
+              '开启后，连续观察每次分析会把所选窗口的前后两帧发给当前模型。'),
           ),
           feedback('preview'),
         ),

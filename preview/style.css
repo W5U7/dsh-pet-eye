@@ -409,6 +409,21 @@ h1, h2, p { margin: 0; }
   line-height: 1.65;
 }
 
+.target-dialog { width: min(500px, calc(100% - 32px)); }
+
+.target-dialog-fields {
+  display: grid;
+  gap: 8px;
+  padding: 0 18px;
+}
+
+#target-choice-status {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#target-choice-status:empty { display: none; }
+
 .close-dialog-actions {
   display: flex;
   flex-wrap: wrap;

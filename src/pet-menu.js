@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 
-const label = '看一下'
 const prefix = '/dsh-pet-7340'
 
 function loopback(url) {
@@ -37,7 +36,7 @@ export function createPetActions(getOrigin) {
     return call('/broadcast?' + query, { method: 'POST', body: { text, anim: false }, signal })
   }
 
-  function watch(onClick) {
+  function watch(labels, onClick) {
     const owner = 'dsh-pet-eyes-' + randomUUID().slice(0, 8)
     const controller = new AbortController()
     const { signal } = controller
@@ -50,7 +49,7 @@ export function createPetActions(getOrigin) {
           if (!registered) {
             const response = await call('/menu/item', {
               method: 'POST',
-              body: { owner, labels: [label], target: 'desktop' },
+              body: { owner, labels, target: 'desktop' },
               signal,
             })
             if (!response.ok) throw new Error('The pet menu could not be registered')
@@ -58,8 +57,11 @@ export function createPetActions(getOrigin) {
           }
           const response = await call('/menu/events?' + pollQuery, { signal, timeout: 7500 })
           if (!response.ok) throw new Error('The pet menu is no longer registered')
-          const petId = response.events?.[label]
-          if (!signal.aborted && typeof petId === 'string' && petId) onClick(petId)
+          for (const label of labels) {
+            if (signal.aborted) break
+            const petId = response.events?.[label]
+            if (typeof petId === 'string' && petId) onClick(label, petId, signal)
+          }
         } catch {
           registered = false
           await delay(1500, undefined, { signal }).catch(() => {})

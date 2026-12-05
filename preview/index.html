@@ -62,7 +62,7 @@
       <button class="control-button" id="observe" type="button" aria-pressed="false"
         aria-describedby="observe-status" disabled>观察这个窗口</button>
       <p id="observe-status" role="status">切到其他窗口时暂停，回到所选窗口后继续。</p>
-      <p class="look-hint">单次观察可用桌宠右键菜单「看一下」。</p>
+      <p class="look-hint">桌宠右键菜单「更多」中可更换窗口、控制观察或「看一下」。</p>
       <p id="look-status" role="status"></p>
       <section class="recent-reply" aria-labelledby="recent-reply-heading">
         <header class="recent-reply-header">
@@ -74,6 +74,26 @@
       </section>
     </section>
   </main>
+  <dialog class="close-dialog target-dialog" id="target-dialog" aria-labelledby="target-dialog-title">
+    <form id="target-form">
+      <div class="close-dialog-copy">
+        <img src="assets/whale-glasses.png" width="38" height="38" alt="">
+        <h2 id="target-dialog-title">更换观察窗口</h2>
+      </div>
+      <div class="target-dialog-fields">
+        <label class="visually-hidden" for="target-choice">选择要观察的窗口</label>
+        <div class="window-picker">
+          <select id="target-choice" autofocus disabled></select>
+        </div>
+        <p id="target-choice-status" role="status"></p>
+      </div>
+      <div class="close-dialog-actions">
+        <button class="control-button close-dialog-cancel" id="target-cancel" type="button">取消</button>
+        <button class="control-button" id="target-refresh" type="button">刷新列表</button>
+        <button class="control-button control-primary" id="target-confirm" type="submit" disabled>观察这个窗口</button>
+      </div>
+    </form>
+  </dialog>
   <dialog class="close-dialog" id="close-preview-dialog"
     aria-labelledby="close-preview-title" aria-describedby="close-preview-description">
     <form method="dialog">
@@ -81,7 +101,7 @@
         <img src="assets/whale-glasses.png" width="38" height="38" alt="">
         <div>
           <h2 id="close-preview-title">关闭窗口预览？</h2>
-          <p id="close-preview-description">收进系统托盘会保留本次观察。关闭窗口会结束观察，下次需要重新选择窗口。</p>
+          <p id="close-preview-description">收进系统托盘会保留本次观察。关闭预览会停止本次观察。</p>
         </div>
       </div>
       <div class="close-dialog-actions">

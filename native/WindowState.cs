@@ -7,6 +7,9 @@ internal static class WindowState
 {
     private const uint ForegroundEvent = 0x0003;
     private const uint DestroyEvent = 0x8001;
+    private const uint TimerMessage = 0x0113;
+    private const uint CheckMessage = 0x8001;
+    private const uint WindowCheckIntervalMs = 1000;
 
     private delegate void WinEventCallback(IntPtr hook, uint eventId, IntPtr window,
         int objectId, int childId, uint thread, uint time);
@@ -50,6 +53,12 @@ internal static class WindowState
     private static extern int GetMessage(out Message message, IntPtr window, uint min, uint max);
 
     [DllImport("user32.dll")]
+    private static extern UIntPtr SetTimer(IntPtr window, UIntPtr id, uint interval, IntPtr callback);
+
+    [DllImport("user32.dll")]
+    private static extern bool KillTimer(IntPtr window, UIntPtr id);
+
+    [DllImport("user32.dll")]
     private static extern void PostQuitMessage(int exitCode);
 
     [DllImport("user32.dll", EntryPoint = "PeekMessageW")]
@@ -63,7 +72,7 @@ internal static class WindowState
 
     private static void Main(string[] args)
     {
-        bool watch = args.Length == 2 && args[0] == "--watch";
+        bool watch = args.Length == 3 && args[0] == "--watch";
         long handle;
         if ((!watch && args.Length != 1) ||
             !long.TryParse(args[watch ? 1 : 0], NumberStyles.Integer,
@@ -77,7 +86,7 @@ internal static class WindowState
         uint process;
         uint thread;
         string state = CheckWindow(window, out process, out thread);
-        if (state != "ready")
+        if (state == "closed")
         {
             Console.WriteLine(state);
             return;
@@ -85,12 +94,18 @@ internal static class WindowState
 
         if (watch)
         {
+            string owner = string.Format(CultureInfo.InvariantCulture, "{0}:{1}", process, thread);
+            if (args[2] != owner)
+            {
+                Console.WriteLine("closed");
+                return;
+            }
             Watch(window, process, thread);
             return;
         }
 
-        Console.WriteLine("ready:{0}:{1}:{2}", process, thread,
-            GetForegroundWindow() == window ? "foreground" : "background");
+        Console.WriteLine("{0}:{1}:{2}:{3}", state, process, thread,
+            state == "ready" && GetForegroundWindow() == window ? "foreground" : "background");
     }
 
     internal static string CheckWindow(IntPtr window, out uint process, out uint thread)
@@ -98,16 +113,22 @@ internal static class WindowState
         process = 0;
         thread = 0;
         if (!IsWindow(window)) return "closed";
-        if (IsIconic(window)) return "minimized";
-        if (!IsWindowVisible(window)) return "unavailable";
         thread = GetWindowThreadProcessId(window, out process);
-        return thread == 0 || process == 0 ? "closed" : "ready";
+        if (thread == 0 || process == 0) return "closed";
+        if (IsIconic(window)) return "minimized";
+        return IsWindowVisible(window) ? "ready" : "unavailable";
     }
 
     private static void WriteFocus(bool foreground)
     {
         Console.WriteLine(foreground ? "foreground" : "background");
         Console.Out.Flush();
+    }
+
+    private static bool HasWindowOwner(IntPtr window, uint process, uint thread)
+    {
+        uint currentProcess;
+        return GetWindowThreadProcessId(window, out currentProcess) == thread && currentProcess == process;
     }
 
     private static void Watch(IntPtr target, uint process, uint thread)
@@ -132,6 +153,7 @@ internal static class WindowState
             IntPtr.Zero, callback, 0, 0, outOfContext);
         IntPtr destroyed = SetWinEventHook(DestroyEvent, DestroyEvent,
             IntPtr.Zero, callback, process, 0, outOfContext);
+        UIntPtr timer = UIntPtr.Zero;
         try
         {
             if (foreground == IntPtr.Zero || destroyed == IntPtr.Zero)
@@ -140,8 +162,7 @@ internal static class WindowState
                 return;
             }
 
-            uint currentProcess;
-            if (GetWindowThreadProcessId(target, out currentProcess) != thread || currentProcess != process)
+            if (!HasWindowOwner(target, process, thread))
             {
                 Console.WriteLine("closed");
                 return;
@@ -149,20 +170,56 @@ internal static class WindowState
 
             Message message;
             PeekMessage(out message, IntPtr.Zero, 0, 0, 0);
+            timer = SetTimer(IntPtr.Zero, UIntPtr.Zero, WindowCheckIntervalMs, IntPtr.Zero);
+            if (timer == UIntPtr.Zero)
+            {
+                Console.WriteLine("unavailable");
+                return;
+            }
             uint watcherThread = GetCurrentThreadId();
             var parent = new Thread(delegate()
             {
-                Console.Read();
+                string line;
+                while ((line = Console.ReadLine()) != null)
+                {
+                    uint request;
+                    if (uint.TryParse(line, NumberStyles.None, CultureInfo.InvariantCulture, out request))
+                        PostThreadMessage(watcherThread, CheckMessage, new UIntPtr(request), IntPtr.Zero);
+                }
                 PostThreadMessage(watcherThread, 0x0012, UIntPtr.Zero, IntPtr.Zero);
             });
             parent.IsBackground = true;
             parent.Start();
 
-            WriteFocus(GetForegroundWindow() == target);
-            while (GetMessage(out message, IntPtr.Zero, 0, 0) > 0) { }
+            WriteFocus(!IsIconic(target) && GetForegroundWindow() == target);
+            while (GetMessage(out message, IntPtr.Zero, 0, 0) > 0)
+            {
+                if (message.Id == CheckMessage)
+                {
+                    uint currentProcess;
+                    uint currentThread;
+                    string state = CheckWindow(target, out currentProcess, out currentThread);
+                    if (state == "closed" || currentProcess != process || currentThread != thread)
+                    {
+                        Console.WriteLine("closed");
+                        return;
+                    }
+                    Console.WriteLine("check:{0}:{1}:{2}", message.WParam.ToUInt32(), state,
+                        state == "ready" && GetForegroundWindow() == target ? "foreground" : "background");
+                    Console.Out.Flush();
+                }
+                // The target process can exit without delivering its window's destroy event.
+                if (message.Id == TimerMessage && message.WParam == timer
+                    && !HasWindowOwner(target, process, thread))
+                {
+                    Console.WriteLine("closed");
+                    return;
+                }
+            }
         }
         finally
         {
+            if (timer != UIntPtr.Zero) KillTimer(IntPtr.Zero, timer);
             if (foreground != IntPtr.Zero) UnhookWinEvent(foreground);
             if (destroyed != IntPtr.Zero) UnhookWinEvent(destroyed);
             GC.KeepAlive(callback);
