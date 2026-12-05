@@ -22,10 +22,10 @@ dsh plugin --profile desktop add "$pluginPath"
 
 ### 从安装包安装
 
-如果手上已有构建好的 `dsh-pet-eyes-0.1.0.tgz`，在安装包所在目录打开 PowerShell。
+如果手上已有构建好的 `dsh-pet-eyes-0.2.0.tgz`，在安装包所在目录打开 PowerShell。
 
 ```powershell
-$packagePath = (Resolve-Path './dsh-pet-eyes-0.1.0.tgz').Path
+$packagePath = (Resolve-Path './dsh-pet-eyes-0.2.0.tgz').Path
 dsh plugin --profile desktop add "$packagePath"
 ```
 
@@ -47,7 +47,7 @@ dsh plugin --profile desktop add "$packagePath"
 
 观察绑定到本次选中的窗口。原窗口关闭时，桌宠会停止观察，并提示重新选择。退出 DSH 时，「桌宠观察」窗口和托盘图标会一起关闭。重新打开 DSH 后，请重新选窗。
 
-对 VS Code 和 VS Code Insiders，插件会识别标准窗口标题中的工作区名。比如 `README.md - StarChat - Visual Studio Code` 换成 `app.ts - StarChat - Visual Studio Code` 后仍可匹配 StarChat。同名工作区、无法辨认的自定义标题或未显示足够工作区信息的窗口需要手动确认。
+观察范围是整个选中的窗口。在同一个浏览器窗口切换标签页，或在同一个 VS Code 窗口切换工作区时，桌宠可以看到切换后的内容。
 
 预览窗里的「最近观察图片」显示最近一次发给模型的画面。开启对比时，这里显示变化后的那一帧。下方会显示最近回复和时间。重新选窗或关闭预览会清除这些记录，停止连续观察也会清除本次对比产生的记录。
 
@@ -58,7 +58,7 @@ dsh plugin --profile desktop add "$packagePath"
 - **默认 DeepSeek**。复用 DSH 中的 DeepSeek 官方 API 凭据，请求 `https://api.deepseek.com/chat/completions`，模型为 `deepseek-flash`。
 - **自定义模型**。在「视觉模型」中填写支持图片的 OpenAI 兼容模型和完整的 `/chat/completions` 地址。远程接口需要 HTTPS，本机回环地址也支持 HTTP。API 密钥按服务商要求填写。
 
-更换模型接口或模型后，需要重新选择窗口。
+更换视觉模型或接口后，正在进行的连续观察会停止，预览会更新图片接收方。已选窗口会保留，可以手动开始观察，或点「看一下」。
 
 ## 目录结构
 
