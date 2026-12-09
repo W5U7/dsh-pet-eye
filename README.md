@@ -10,6 +10,14 @@ DeepSeek Harness 桌宠的窗口观察扩展。选中一个窗口后，可以在
 
 先启动一次 dsh-pet 的桌面模式，让它准备 Electron 运行环境。用下面的命令安装扩展时，先完全退出 DSH 桌面版，并确认终端里可以运行 `dsh`。
 
+### 从 npm 安装
+
+0.2.0 发布到 npm 后，可以安装这个版本。
+
+```powershell
+dsh plugin --profile desktop add dsh-pet-eyes@0.2.0
+```
+
 ### 从源码安装
 
 构建需要 Node.js、npm 和 Windows 的 .NET Framework C# 编译器。在本仓库根目录打开 PowerShell，编译窗口检查和采集组件后安装扩展。
