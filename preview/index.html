@@ -10,6 +10,7 @@
   <script src="shortcuts.js" defer></script>
   <script src="renderer.js" defer></script>
   <script src="controls.js" defer></script>
+  <script src="workspace.js" defer></script>
   <script src="personas.js" defer></script>
 </head>
 <body>
@@ -18,40 +19,46 @@
     <h1>桌宠观察</h1>
     <span id="state" role="status"></span>
     <button id="personas" type="button" class="quiet" aria-haspopup="dialog" aria-label="桌宠人格">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 10v1m7-1v1m-6.5 3a4 4 0 0 0 6 0"/></svg>人格<span id="persona-current"></span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 10v1m7-1v1m-6.5 3a4 4 0 0 0 6 0"/></svg><span id="persona-label">人格</span><span id="persona-current"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
     </button>
-    <button id="keys" type="button" class="quiet"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.5M10 9h.5M14 9h.5M18 9h.5M6 12h.5M10 12h.5M14 12h.5M18 12h.5M9 15h6"/></svg>快捷键</button>
-    <button id="options" type="button" class="quiet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h9m4 0h5"/><circle cx="10" cy="7" r="2"/><circle cx="14" cy="17" r="2"/></svg>陪看偏好</button>
+    <button id="settings" class="quiet" type="button" title="设置 (Ctrl+,)" aria-label="设置" popovertarget="settings-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 3.4 10.2 2h3.6l.6 1.4a2.4 2.4 0 0 0 2.9 1.3l1.6-.5 2 3.4-1 1.2a2.4 2.4 0 0 0 0 3.2l1 1.2-2 3.4-1.6-.5a2.4 2.4 0 0 0-2.9 1.3l-.6 1.4h-3.6l-.6-1.4a2.4 2.4 0 0 0-2.9-1.3l-1.6.5-2-3.4 1-1.2a2.4 2.4 0 0 0 0-3.2l-1-1.2 2-3.4 1.6.5a2.4 2.4 0 0 0 2.9-1.3Z" transform="translate(0 1.6)"/><circle cx="12" cy="12" r="3.2"/></svg></button>
   </header>
+  <div id="settings-panel" popover="auto" role="group" aria-label="设置">
+    <button id="options" type="button" class="quiet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h9m4 0h5"/><circle cx="10" cy="7" r="2"/><circle cx="14" cy="17" r="2"/></svg>陪看偏好</button>
+    <button id="keys" type="button" class="quiet"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.5M10 9h.5M14 9h.5M18 9h.5M6 12h.5M10 12h.5M14 12h.5M18 12h.5M9 15h6"/></svg>全局快捷键</button>
+    <button id="privacy" type="button" class="quiet"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>图片与隐私</button>
+  </div>
   <main>
     <div id="tools" hidden>
-      <button id="target" type="button" class="quiet" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M7 6.5h.1M10 6.5h.1"/></svg><span id="target-name"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      <button id="target" type="button" class="quiet" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M7 6.5h.1M10 6.5h.1"/></svg><img id="target-icon" width="18" height="18" alt="" hidden><span id="target-name"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       <div id="views" role="group" aria-label="切换画面" hidden>
         <button id="show-preview" type="button" class="quiet" aria-pressed="true">本机快照</button>
-        <button id="show-recent" type="button" class="quiet" aria-pressed="false">最近发送</button>
+        <button id="show-recent" type="button" class="quiet" aria-pressed="false">最近请求</button>
       </div>
       <button id="compare-view" type="button" class="quiet" hidden>查看前一帧</button>
-      <span id="frame-size"></span>
-      <button id="preview" type="button" class="quiet" aria-label="刷新快照" title="重新截取所选窗口，仅保存在本机" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-2 7M20 4v6h-6"/></svg><span>刷新快照</span></button>
+      <time id="frame-size"></time>
+      <button id="preview" type="button" class="quiet" aria-label="刷新快照" title="重新截取所选窗口，仅保存在本机" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-2 7M20 4v6h-6"/></svg></button>
       <button id="zoom" type="button" class="quiet" aria-pressed="false" aria-label="原始大小" title="原始大小"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5M7.5 10.5h6M10.5 7.5v6"/></svg></button>
     </div>
     <section id="surface" aria-label="窗口画面">
       <img id="frame" alt="所选窗口的本机快照" draggable="false" hidden>
-      <img id="recent-frame" alt="最近发送给视觉模型的图片" draggable="false" hidden>
+      <img id="recent-frame" alt="最近一次视觉请求的画面" draggable="false" hidden>
       <div id="empty">
         <div class="illustration" aria-hidden="true">
-          <div><img src="assets/whale-glasses.png" width="58" height="58" alt=""></div>
+          <img data-pet-art width="152" height="152" src="assets/whale-glasses.png" alt="">
         </div>
         <h2 id="status" role="status">正在读取窗口列表…</h2>
-        <p id="hint">固定一个窗口，或跟随当前使用的窗口。</p>
+        <p id="hint">选一个窗口预览，或跟随你正在用的窗口。</p>
         <div class="buttons">
           <button id="retry" type="button" class="" hidden>重新连接</button>
           <button id="pick" type="button" class="primary" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M7 6.5h.1M10 6.5h.1"/></svg>选择窗口</button>
+          <button id="pick-follow" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H5a1 1 0 0 0-1 1v3m12-4h3a1 1 0 0 1 1 1v3M4 16v3a1 1 0 0 0 1 1h3m2-10 3.8 11 2-4.8 5.2-2.4Z"/></svg>跟随前台</button>
         </div>
+        <p id="local-note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg><span>选窗只在本机预览，开始跟随前会确认范围。</span><button id="setup-help" class="quiet" type="button" hidden>设置方法</button></p>
       </div>
     </section>
     <section id="reply" aria-label="最近一次请求" aria-live="polite" hidden>
-      <img src="assets/whale-glasses.png" width="26" height="26" alt="">
+      <img data-pet-art src="assets/whale-glasses.png" width="34" height="34" alt="">
       <div>
         <div class="reply-info"><span id="recent-reply-state"></span><time id="recent-reply-time"></time></div>
         <p id="recent-reply-text"></p>
@@ -64,8 +71,8 @@
     </div>
     <div id="actions" hidden>
       <div class="recipient">
-        <div id="destination">请先在 DSH 配置视觉模型</div>
-        <div id="scope"></div>
+        <button id="destination" type="button" class="quiet" aria-haspopup="dialog">尚未配置视觉模型</button>
+        <button id="scope" type="button" class="quiet" aria-haspopup="dialog" title="调整陪看偏好"></button>
       </div>
       <div class="buttons">
         <button id="look" type="button" class="" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>看一下</button>
@@ -75,6 +82,19 @@
       </div>
     </div>
   </main>
+
+  <dialog id="privacy-dialog" aria-labelledby="privacy-title">
+    <h2 id="privacy-title">图片与隐私</h2>
+    <dl id="transfer-info">
+      <dt>图片接收方</dt><dd id="endpoint-detail"></dd>
+      <dt>视觉模型</dt><dd id="model-detail"></dd>
+      <dt>观察范围</dt><dd id="target-detail"></dd>
+    </dl>
+    <p id="model-path" hidden>请在 DSH 的「设置 → 桌宠观察 → 视觉模型」中完成配置。配置前仍可在本机预览。</p>
+    <p>「看一下」发送当前本机快照。陪看在目标窗口位于前台、画面明显变化且达到最短间隔时，自动发送整窗截图。</p>
+    <p>同一窗口切换标签页也会改变内容。人格设定会随图发送。暂停可阻止后续采集，无法撤回已发出的请求。</p>
+    <footer><button type="button" data-close>关闭</button></footer>
+  </dialog>
 
   <dialog id="picker" aria-labelledby="picker-title">
     <div class="picker-title">
@@ -86,20 +106,19 @@
       <button type="button" class="quiet" id="follow" aria-pressed="false">跟随前台</button>
     </div>
     <div id="follow-settings" hidden>
-      <p>点击或 Alt+Tab 切换，停留 1.2 秒后跟随。首帧仅在本机比对。</p>
-      <label class="field">跟随范围
-        <select id="follow-scope">
-          <option value="all">全部可用窗口</option>
-          <option value="selected">仅勾选的窗口</option>
-        </select>
-      </label>
+      <div id="follow-scope" class="field" role="radiogroup" aria-label="跟随范围">
+        <span>跟随范围</span>
+        <label><input type="radio" name="follow-scope" value="selected" id="only-selected" checked>仅勾选的窗口</label>
+        <label><input type="radio" name="follow-scope" value="all" id="all-windows">全部可用窗口</label>
+      </div>
+      <p id="follow-guide">切换窗口并停留 1.2 秒后跟随。首帧只在本机比对。</p>
     </div>
-    <input type="search" id="search" aria-label="搜索窗口" placeholder="搜索窗口标题" autocomplete="off" autofocus>
+    <div id="search-line"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg><input type="search" id="search" aria-label="搜索窗口" placeholder="搜索窗口标题" autocomplete="off" autofocus></div>
     <div id="windows" role="group" aria-label="可选窗口"></div>
     <p id="picker-status" role="status"></p>
     <p id="follow-disclosure" hidden></p>
     <footer>
-      <button type="button" class="quiet" id="unbind">取消选窗</button>
+      <button type="button" class="quiet" id="unbind">清除选择</button>
       <button type="button" data-close>取消</button>
       <button type="button" id="follow-start" class="primary" hidden>开始跟随</button>
     </footer>
@@ -193,11 +212,11 @@
   </dialog>
   <dialog id="close-preview-dialog" aria-labelledby="close-title">
     <form method="dialog">
-      <h2 id="close-title">收进托盘，还是关闭预览？</h2>
-      <p>收进托盘会保留所选窗口和当前状态。关闭预览将停止陪看、清除快照，并释放全局快捷键。</p>
+      <h2 id="close-title">收进托盘，还是关闭观察窗？</h2>
+      <p>收进托盘会保留所选窗口和当前状态。关闭观察窗将停止陪看、清除快照，并释放全局快捷键。</p>
       <footer>
         <button class="quiet" type="submit" value="cancel">取消</button>
-        <button type="submit" value="close">关闭预览</button>
+        <button type="submit" value="close">关闭并停止</button>
         <button class="primary" type="submit" value="minimize" autofocus>收进托盘</button>
       </footer>
     </form>

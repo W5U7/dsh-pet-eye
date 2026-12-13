@@ -9,7 +9,12 @@ const { setTimeout: delay } = require('node:timers/promises')
 if (process.versions.electron) {
   const { app, BrowserWindow, desktopCapturer } = require('electron')
   app.setPath('userData', process.env.EYES_TEST_PROFILE)
-  desktopCapturer.getSources = async () => []
+  const { nativeImage } = require('electron')
+  desktopCapturer.getSources = async ({ thumbnailSize, fetchWindowIcons }) => {
+    if (thumbnailSize.width || thumbnailSize.height) throw Error('Unexpected thumbnail request')
+    const appIcon = fetchWindowIcons ? nativeImage.createFromPath(join(__dirname, '../preview/assets/whale-glasses.png')) : null
+    return [{ id: 'window:123:0', name: 'Synthetic window', appIcon }]
+  }
   let dropped = 0
   let attempts = 0
   app.on('browser-window-created', (_, win) => {
@@ -23,6 +28,22 @@ if (process.versions.electron) {
   })
   process.on('message', async action => {
     const [win] = BrowserWindow.getAllWindows()
+    if (action === 'workspace') {
+      const result = await win.webContents.executeJavaScript(`(async () => {
+        const bridge = window.windowPreview
+        const withIcon = await bridge.list(null, null, true)
+        const basic = await bridge.list(null, null, false)
+        const page = document.querySelector('.titlebar')
+        const settings = document.querySelector('#settings')
+        settings.click()
+        const opened = document.querySelector('#settings-panel').matches(':popover-open')
+        settings.click()
+        return [withIcon.windows[0]?.icon?.startsWith('data:image/png;base64,'),
+          !basic.windows[0]?.icon, page.scrollWidth <= page.clientWidth, opened]
+      })()`)
+      process.send(result)
+      return
+    }
     if (action === 'persona') {
       const result = await win.webContents.executeJavaScript(`(async () => {
         const data = await window.windowPreview.personas()
@@ -94,6 +115,8 @@ async function run() {
   }
   try {
     await open(1)
+    assert.deepEqual(await inspect('workspace'), [true, true, true, true])
+    assert.equal((await preview.menuSnapshot('not-bound')).ok, false)
     assert.deepEqual(await inspect('persona'), ['original', true, 'lazy'])
     for (const action of ['minimize', 'tray']) {
       await inspect(action)
@@ -106,7 +129,7 @@ async function run() {
     await inspect('drop-all')
     assert.equal((await preview.configure(null, true)).ok, false)
     assert.equal((await inspect()).attempts, 2)
-    console.log('Persona IPC, one-click launch, minimize, tray, retry and failed reveal checks passed')
+    console.log('Window icons, menu, persona IPC, one-click launch, minimize, tray, retry and failed reveal checks passed')
   } finally {
     cp.spawn = spawn
     syncBuiltinESMExports()

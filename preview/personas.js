@@ -16,6 +16,17 @@
     const active = [...data.presets, ...data.custom].find(p => p.id === data.activeId)
     get('current').textContent = active.name
     trigger.title = '桌宠人格 · ' + active.name
+    trigger.setAttribute('aria-label', '桌宠人格，当前为' + active.name)
+    get('label').hidden = true
+    const previous = welcome
+    welcome = ({
+      original: '主人，今天一起看点什么呀？',
+      tsundere: '正好有空，就陪你看一会儿吧。',
+      clingy: '主人，我也要一起看！',
+      lazy: '唔……要开始了吗？',
+      witty: '又发现什么好玩的啦？',
+    })[active.id] || '今天一起看点什么？'
+    if (!selection && !watching && statusLabel.textContent === previous) home()
     return active
   }
 

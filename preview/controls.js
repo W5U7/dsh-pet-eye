@@ -2,32 +2,58 @@ const picker = byId('picker')
 const search = byId('search')
 const results = byId('windows')
 
-const followScope = byId('follow-scope')
+const allWindows = byId('all-windows')
+let followDefaults = null
+let policyError = false
+let policyRead = 0
 const followStart = byId('follow-start')
 const permitted = new Set()
 let followMode = false
 
 function changeMode(follow) {
   followMode = follow
+  byId('picker-title').textContent = follow ? '跟随前台' : '选择窗口'
   picker.dataset.mode = follow ? 'follow' : 'fixed'
   byId('fixed').setAttribute('aria-pressed', String(!follow))
   byId('follow').setAttribute('aria-pressed', String(follow))
   byId('follow-settings').hidden = followStart.hidden = byId('follow-disclosure').hidden = !follow
   search.value = ''
   renderWindows()
+  if (follow && !followDefaults) {
+    policyError = false
+    const read = ++policyRead
+    api.defaults().then(value => {
+      if (read !== policyRead || !followMode) return
+      if (!value?.ok) throw Error('unavailable')
+      followDefaults = value.defaults ?? value
+      describeFollow()
+    }).catch(() => {
+      if (read !== policyRead || !followMode) return
+      policyError = true
+      describeFollow()
+    })
+  }
 }
 
 function describeFollow() {
-  const limited = followScope.value === 'selected'
-  followStart.disabled = stopping || !destination || (limited && (!permitted.size || listError))
-  byId('follow-disclosure').textContent = !destination ? messages['vision-required']
-    : (limited ? '已选 ' + permitted.size + ' 个窗口。' : '包括之后打开的窗口，可能含有私人内容。') +
-      '画面明显变化且达到间隔时，整窗截图会自动发往 ' + new URL(destination.endpoint).host + '。'
+  const limited = !allWindows.checked
+  followStart.disabled = stopping || Boolean(manual) || !destination || !followDefaults || (limited && (!permitted.size || listError || listing))
+  followStart.textContent = limited ? '开始跟随' : '跟随全部窗口'
+  byId('follow-disclosure').classList.toggle('wide-access', !limited)
+  const disclosure = byId('follow-disclosure')
+  if (!destination || !followDefaults) {
+    disclosure.textContent = !destination ? messages['vision-required']
+      : policyError ? '读取陪看偏好失败，请重新打开选窗。' : '正在确认陪看偏好…'
+    return
+  }
+  const range = limited ? '已选 ' + permitted.size + ' 个窗口' : '包含新窗口，可能有私人内容'
+  const frequency = '每次 ' + (followDefaults.compareFrames ? 2 : 1) + ' 张 · 最短间隔 ' + intervalText(followDefaults.requestIntervalMs)
+  disclosure.textContent = range + ' · ' + frequency + '\n画面明显变化时，整窗截图会自动发往 ' + new URL(destination.endpoint).host
 }
 
 function renderWindows() {
-  const all = followMode && followScope.value === 'all'
-  byId('refresh').hidden = search.hidden = results.hidden = all
+  const all = followMode && allWindows.checked
+  byId('refresh').hidden = byId('search-line').hidden = search.hidden = results.hidden = all
   byId('unbind').hidden = followMode || !selection
   if (followMode) {
     if (!listError) {
@@ -41,7 +67,9 @@ function renderWindows() {
   }
   const query = search.value.trim().toLowerCase()
   const matches = listError ? [] : windows.filter(item => item.label.toLowerCase().includes(query))
-  results.replaceChildren(...matches.map(({ id, label }) => {
+  const rank = id => recentPicks.includes(id) ? recentPicks.indexOf(id) : Infinity
+  matches.sort((a, b) => rank(a.id) - rank(b.id))
+  results.replaceChildren(...matches.map(({ id, label, icon }) => {
     const button = document.createElement('button')
     button.className = 'quiet'
     button.type = 'button'
@@ -49,9 +77,24 @@ function renderWindows() {
     button.dataset.id = id
     if (followMode) button.setAttribute('aria-pressed', String(permitted.has(id)))
     else if (selection?.id === id) button.setAttribute('aria-current', 'true')
+    if (icon) {
+      const image = document.createElement('img')
+      image.alt = ''
+      image.src = icon
+      button.append(image)
+    } else {
+      const fallback = document.createElement('i')
+      fallback.setAttribute('aria-hidden', 'true')
+      button.append(fallback)
+    }
     const name = document.createElement('span')
     name.textContent = label
     button.append(name)
+    if (selection?.id === id || recentPicks.includes(id)) {
+      const hint = document.createElement('small')
+      hint.textContent = selection?.id === id ? '当前' : '最近使用'
+      button.append(hint)
+    }
     button.onclick = () => {
       if (followMode) {
         if (permitted.has(id)) permitted.delete(id)
@@ -70,24 +113,29 @@ function renderWindows() {
       : followMode ? '' : selection || watching ? '更换窗口会停止陪看并清除当前快照和记录。' : '选中后仅在本机预览。'
 }
 
-window.openTargetPicker = () => {
+window.openTargetPicker = (follow = Boolean(watching?.following)) => {
   if (closeDialog.open) return
   document.querySelector('dialog[open]')?.close()
   permitted.clear()
   for (const id of watching?.permitted ?? []) permitted.add(id)
-  followScope.value = watching?.limit ? 'selected' : 'all'
+  followDefaults = null
+  policyError = false
+  policyRead++
+  byId(watching?.following && !watching.limit ? 'all-windows' : 'only-selected').checked = true
   void loadWindows()
-  changeMode(Boolean(watching?.following))
+  changeMode(follow)
   picker.showModal()
   if (!search.hidden) search.focus()
 }
-target.onclick = byId('pick').onclick = window.openTargetPicker
+target.onclick = () => window.openTargetPicker()
+byId('pick').onclick = () => window.openTargetPicker(false)
+byId('pick-follow').onclick = () => window.openTargetPicker(true)
 byId('fixed').onclick = () => changeMode(false)
 byId('follow').onclick = () => changeMode(true)
-followScope.onchange = () => changeMode(true)
+byId('follow-scope').onchange = () => changeMode(true)
 followStart.onclick = () => {
   if (!followMode || followStart.disabled) return
-  const ids = followScope.value === 'selected' ? [...permitted] : null
+  const ids = allWindows.checked ? null : [...permitted]
   picker.close()
   void startFollowing(ids)
 }

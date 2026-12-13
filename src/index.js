@@ -21,15 +21,15 @@ const observationActions = new Map([
   ['停止观察', 'stop'],
   ['观察状态', 'status'],
   ['更换观察窗口', 'choose'],
-  ['打开窗口预览', 'preview'],
+  ['打开观察窗', 'preview'],
   ['看一下', 'look'],
 ])
 const confirmationMessage = '需要重新确认。请在桌宠菜单选择「更换观察窗口」。'
 const observationActionErrors = {
-  'selection-required': '请先通过「打开窗口预览」选择要观察的窗口。',
+  'selection-required': '请先通过「打开观察窗」选择要观察的窗口。',
   'vision-required': '请先在 DSH「桌宠观察」中配置视觉模型。',
   'capture-unavailable': '未能采集目标窗口，请重新预览或更换窗口。',
-  closed: '目标窗口已关闭，请打开窗口预览重新选择。',
+  closed: '目标窗口已关闭，请打开观察窗重新选择。',
   minimized: '目标窗口已最小化，请恢复后再开始观察。',
   paused: '本次启动已中止，可查看当前观察状态。',
   'confirmation-required': confirmationMessage,
@@ -144,6 +144,7 @@ export function apply(ctx, config = {}) {
     },
     async onRequest(action, data) {
       if (!stopMenu || disposed) return { ok: false }
+      if (action === 'pet-art') return pet.artwork(petId).catch(() => ({ ok: false }))
       if (action === 'personas') return managePersonas(credentials, data)
       if (action === 'defaults') return controls.describe()
       if (action === 'save-defaults') {
@@ -252,10 +253,22 @@ export function apply(ctx, config = {}) {
       if (confirmationRequired) return pet.say(id, confirmationMessage, signal)
       const key = selectedKey
       if (!key) return pet.say(id, observationActionErrors['selection-required'], signal)
-      const result = await look.run(id, key)
-      if (result?.reason === 'confirmation-required' && session === stopMenu && selectedKey === key) {
-        requireConfirmation()
-        return pet.say(id, confirmationMessage, signal)
+      const pinned = await preview.menuSnapshot(key, signal)
+      if (!pinned.ok || !bindingKeyPattern.test(pinned.snapshotId)) {
+        if (session === stopMenu && version === stopVersion) {
+          await preview.notify('请在观察窗确认本机快照，再点「看一下」。', true)
+        }
+        return
+      }
+      try {
+        if (session !== stopMenu || version !== stopVersion || selectedKey !== key) return
+        const result = await look.run(id, key, pinned.snapshotId)
+        if (result?.reason === 'confirmation-required' && session === stopMenu && selectedKey === key) {
+          requireConfirmation()
+          return pet.say(id, confirmationMessage, signal)
+        }
+      } finally {
+        await preview.finishMenuLook(pinned.snapshotId)
       }
       return
     }
@@ -268,7 +281,7 @@ export function apply(ctx, config = {}) {
       message = '暂时无法打开窗口选择，请重试。'
     } else if (action === 'preview') {
       if ((await openPreview(session)).ok) return
-      message = '暂时无法打开窗口预览，请重试或检查桌宠设置。'
+      message = '暂时无法打开观察窗，请重试或检查桌宠设置。'
     } else {
       const result = action === 'stop' ? await stopFromMenu(signal)
         : confirmationRequired ? { ok: true, state: 'confirmation-required' }

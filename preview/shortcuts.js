@@ -8,7 +8,7 @@ function installShortcutEditor() {
   const inputs = new Map()
   let saved = {}
 
-  const labels = { show: '显示预览', look: '看一下快照', start: '开始陪看', pause: '暂停 / 继续', stop: '停止' }
+  const labels = { show: '打开观察窗', look: '看一下', start: '开始陪看', pause: '暂停 / 继续', stop: '停止' }
   for (const [action, text] of Object.entries(labels)) {
     const label = document.createElement('label')
     label.className = 'field'

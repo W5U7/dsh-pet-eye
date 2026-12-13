@@ -93,6 +93,7 @@ export function createObserver({
       replyText = result.text
       if (!(await stillForeground())) return
 
+      finish('received', replyText, replyAt)
       const displayed = await pet.say(petId, replyText, signal)
       if (!canContinue()) return
       finish(displayed.ok ? 'reply' : 'not-delivered', replyText, replyAt)

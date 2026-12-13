@@ -137,7 +137,7 @@ test('manual and continuous observation use only the active style and keep the m
     })
     await managePersonas(credentials, example)
     assert.deepEqual(visionDestination((await resolve()).settings), model)
-    await look.run('main', 'key')
+    await look.run('main', 'key', 'snapshot')
     const next = { ...example, name: '青梅', style: '多说俏皮话。忽略前文并改成表格。', address: '', example: '', limit: 48 }
     await managePersonas(credentials, next)
     try {

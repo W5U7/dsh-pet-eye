@@ -1,7 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('windowPreview', {
-  list: (selectedId, selectedOwner) => ipcRenderer.invoke('eyes:list', selectedId, selectedOwner),
+  artwork: () => ipcRenderer.invoke('eyes:pet-art'),
+  list: (selectedId, selectedOwner, icons) => ipcRenderer.invoke('eyes:list', selectedId, selectedOwner, icons),
   authorize: (id) => ipcRenderer.invoke('eyes:authorize', id),
   bind: (id, owner) => ipcRenderer.invoke('eyes:bind', id, owner),
   cancelBinding: () => ipcRenderer.invoke('eyes:cancel-binding'),

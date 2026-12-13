@@ -34,11 +34,20 @@ const shortcuts = createShortcuts(globalShortcut, (action) => {
   else previewWindow.webContents.send('eyes:shortcut', action)
 })
 
-async function windowSources() {
+function windowIcon(icon) {
+  try {
+    if (icon && !icon.isEmpty()) return icon.resize({ width: 44, height: 44 }).toDataURL()
+  } catch {
+    // Some windows have no usable icon. The renderer provides a neutral fallback.
+  }
+  return null
+}
+
+async function windowSources(icons = false) {
   const sources = await desktopCapturer.getSources({
     types: ['window'],
     thumbnailSize: { width: 0, height: 0 },
-    fetchWindowIcons: false,
+    fetchWindowIcons: icons,
   })
   const ownHandle = sourceIdPattern.exec(previewWindow?.getMediaSourceId() ?? '')?.[1]
   return sources.filter((source) => {
@@ -326,7 +335,7 @@ async function startFollowing(sessionId, ids) {
 function titleBarOptions() {
   return {
     height: 40,
-    color: nativeTheme.shouldUseDarkColors ? '#1b1c1f' : '#fafafa',
+    color: nativeTheme.shouldUseDarkColors ? '#191c23' : '#f8f9fc',
     symbolColor: nativeTheme.shouldUseDarkColors ? '#e0e0e3' : '#393a40',
   }
 }
@@ -344,7 +353,7 @@ function minimizePreviewToTray() {
       previewTray.setToolTip(observationLabel())
       previewTray.on('click', showPreview)
       previewTray.setContextMenu(Menu.buildFromTemplate([
-        { label: '打开窗口预览', click: showPreview },
+        { label: '打开观察窗', click: showPreview },
         { label: '暂停 / 继续陪看', click: () => previewWindow.webContents.send('eyes:shortcut', 'pause') },
         { label: '停止陪看', click: () => previewWindow.webContents.send('eyes:shortcut', 'stop') },
         { type: 'separator' },
@@ -353,7 +362,7 @@ function minimizePreviewToTray() {
     } catch (error) {
       destroyPreviewTray()
       if (previewWindow.isMinimized()) previewWindow.restore()
-      previewWindow.webContents.send('eyes:look-status', '无法创建托盘图标，预览窗口保持打开。')
+      previewWindow.webContents.send('eyes:look-status', '无法创建托盘图标，观察窗保持打开。')
       console.warn('Unable to create the preview tray icon.', error)
       return failure('tray-unavailable')
     }
@@ -381,9 +390,14 @@ const ready = app.whenReady().then(() => {
   Menu.setApplicationMenu(null)
   const previewSession = session.fromPartition('dsh-pet-eyes-preview')
 
-  registerIpc('eyes:list', async (selectedId, selectedOwner) => {
+  registerIpc('eyes:pet-art', () => requestHost('pet-art'))
+  registerIpc('eyes:list', async (selectedId, selectedOwner, icons) => {
     try {
-      const sources = await windowSources()
+      const sources = await windowSources(icons === true)
+      const artwork = new Map()
+      if (icons === true) {
+        for (const source of sources) artwork.set(source.id, windowIcon(source.appIcon))
+      }
       const windows = new Map(sources.map(({ id, name }) => [id, name]))
       const selectedTitle = listed.get(selectedId)
       if (selectedTitle && selectedOwner && !windows.has(selectedId)) {
@@ -394,7 +408,7 @@ const ready = app.whenReady().then(() => {
         }
       }
       listed = windows
-      return { ok: true, windows: Array.from(windows, ([id, title]) => ({ id, title })) }
+      return { ok: true, windows: Array.from(windows, ([id, title]) => ({ id, title, icon: artwork.get(id) })) }
     } catch {
       return failure('unavailable')
     }
@@ -432,7 +446,7 @@ const ready = app.whenReady().then(() => {
     return requestHost(options ? 'save-options' : 'options', { key, options })
   })
   registerIpc('eyes:look', (key, snapshotId) => {
-    if (!key || key !== targetBinding?.key) return failure('confirmation-required')
+    if (!key || key !== targetBinding?.key || !snapshotId) return failure('confirmation-required')
     return requestHost('look', { key, snapshotId })
   })
   registerIpc('eyes:shortcuts', async (next) => {
@@ -514,7 +528,7 @@ const ready = app.whenReady().then(() => {
   })
 
   previewWindow = new BrowserWindow({
-    title: '桌宠观察 · 窗口预览',
+    title: '桌宠观察',
     icon: previewIcon,
     titleBarStyle: 'hidden',
     titleBarOverlay: titleBarOptions(),
@@ -585,6 +599,11 @@ async function handleControl(command, peer) {
       await contents.executeJavaScript('window.openTargetPicker()')
       return { ok: true }
     }
+    case 'menu-snapshot':
+      if (!command.key || command.key !== targetBinding?.key) return failure('confirmation-required')
+      return contents.executeJavaScript('window.beginMenuLook(' + JSON.stringify(command.key) + ')')
+    case 'menu-finished':
+      return contents.executeJavaScript('window.finishMenuLook(' + JSON.stringify(command.snapshotId) + ')')
     case 'capture':
       return contents.executeJavaScript(
         'window.captureForPet(...' + JSON.stringify([command.key, command.destination, command.snapshotId]) + ')',

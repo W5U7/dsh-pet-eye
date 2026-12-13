@@ -1,17 +1,17 @@
 :root {
   color-scheme: light dark;
-  --chrome: light-dark(#fafafa, #1b1c1f);
-  --panel: light-dark(#fff, #242529);
-  --ink: light-dark(#202125, #f1f1f2);
-  --sub: light-dark(#65666d, #aeafb7);
-  --line: light-dark(#dedfe3, #38393e);
-  --field: light-dark(#f0f0f2, #17181b);
-  --hover: light-dark(#e9e9ed, #35363b);
-  --accent: light-dark(#345dce, #b8caff);
-  --active: light-dark(#fff, #424348);
+  --chrome: light-dark(#f8f9fc, #191c23);
+  --panel: light-dark(#fff, #232730);
+  --ink: light-dark(#202435, #f2f4f9);
+  --sub: light-dark(#606779, #adb6c9);
+  --line: light-dark(#dce0e9, #373d48);
+  --field: light-dark(#eef1f6, #191c23);
+  --hover: light-dark(#e7ebf3, #343b49);
+  --accent: light-dark(#365cca, #adc4ff);
+  --active: light-dark(#fff, #40495b);
   --on-accent: light-dark(#fff, #14254f);
   --warning: light-dark(#ac4619, #ffb894);
-  --matte: light-dark(#e8e9ec, #101113);
+  --matte: light-dark(#e6eaf1, #101218);
   --elevation: 0 1px 3px #0002;
   font: 13px/1.5 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
   color: var(--ink);
@@ -35,6 +35,9 @@ button, input, select, textarea {
   min-width: 0;
 }
 button, select { cursor: pointer; flex: none }
+@media (prefers-reduced-motion: no-preference) {
+  button:not([aria-pressed]) { transition: color .12s, background .12s, border-color .12s }
+}
 button {
   display: inline-flex;
   align-items: center;
@@ -54,6 +57,7 @@ button:disabled, input:disabled { cursor: default; opacity: .48 }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 .titlebar, #tools, #actions, .buttons, .reply-info, .picker-title, .field, footer { display: flex; align-items: center; gap: 8px }
 .titlebar {
+  flex: none;
   height: 40px;
   padding: 0 6px 0 15px;
   width: env(titlebar-area-width,100%);
@@ -62,23 +66,45 @@ button:disabled, input:disabled { cursor: default; opacity: .48 }
 }
 .titlebar button { gap: 6px }
 .titlebar svg { width: 16px }
-#personas { margin-left: auto; gap: 5px }
-#persona-current { max-width: 86px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
-#persona-current:not(:empty)::before { content: "· "; color: var(--sub) }
-@media (max-width: 680px) {
-  #persona-current { display: none }
+#personas { margin-left: auto; gap: 5px; font-size: 13px; color: var(--ink) }
+#personas svg:first-child { color: var(--sub) }
+#personas svg:last-child { width: 13px }
+#persona-current { max-width: 100px; text-overflow: ellipsis; overflow: hidden }
+#settings { padding: 0; width: 32px }
+#settings-panel {
+  position: fixed;
+  margin: 0;
+  inset: 38px max(10px, calc(100vw - env(titlebar-area-width,100%) + 6px)) auto auto;
+  padding: 5px;
+  width: 176px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 7px 22px #0002;
+  border: 1px solid var(--line);
+  border-radius: 10px;
 }
-@media (max-width: 610px) {
-  .titlebar button svg { display: none }
-}
+#settings-panel button { width: 100%; font-size: 13px; color: var(--ink); height: 36px; justify-content: start; gap: 10px }
+#settings-panel svg { color: var(--sub); width: 16px }
+#settings-panel button:focus-visible { outline-offset: -2px }
+#transfer-info { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin-block: 18px }
+#transfer-info dt { color: var(--sub) }
+#transfer-info dd { margin: 0; overflow-wrap: anywhere; user-select: text }
+#privacy-dialog p { margin-top: 12px }
+#model-path { color: var(--ink) }
+#state[data-tone=request]::before { background: var(--accent) }
 #state { color: var(--sub); font-size: 12px; margin-left: 7px; display: flex; align-items: center; gap: 6px }
 #state:empty { display: none }
 #state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--sub) }
 #state[data-tone=live]::before { background: light-dark(#16874d,#64d298) }
 #state[data-tone=paused]::before { background: light-dark(#b77b24,#e7ad58) }
 main { display: flex; flex: 1; flex-direction: column; min-height: 0; border-top: 1px solid var(--line) }
-#tools { flex: none; height: 47px; gap: 4px; padding: 0 12px }
-#target { color: var(--ink); font-size: 13px; font-weight: 600; flex: 0 1 auto; margin-right: auto }
+#tools { flex: none; height: 44px; gap: 4px; padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--line) }
+#tools > button:not(#target) { padding-inline: 7px }
+#preview, #zoom { width: 31px }
+#target-icon { object-fit: contain }
+#frame-size.aged { color: var(--warning) }
+#target-name { min-width: 0 }
+#target { min-width: 90px; color: var(--ink); font-size: 13px; font-weight: 600; flex: 0 1 auto; margin-right: auto }
 #target svg:last-child { color: var(--sub); width: 14px }
 #target-name, #destination, #scope, #windows button span {
   white-space: nowrap;
@@ -108,34 +134,43 @@ main { display: flex; flex: 1; flex-direction: column; min-height: 0; border-top
   background: var(--chrome);
   padding: 20px;
 }
-#empty h2 { font-size: 18px; margin-top: 24px }
-#hint, dialog p { font-size: 12px; color: var(--sub); line-height: 1.65 }
-#hint { margin-top: 7px; font-size: 13px }
+#empty h2 { font-size: 18px; margin-top: 10px; max-width: 96%; overflow-wrap: anywhere }
+#empty.home h2 { font-size: 21px; line-height: 1.45 }
+#hint, dialog p, #local-note { font-size: 12px; color: var(--sub); line-height: 1.65 }
+#hint { margin-top: 6px; font-size: 13px }
 .buttons button { height: 37px; padding-inline: 17px }
-#empty .buttons { margin-top: 22px }
-#pick { padding-inline: 22px }
+#empty .buttons { margin-top: 23px; gap: 12px }
+#empty .buttons:has(> button:not([hidden])) button { height: 39px; min-width: 122px; font-size: 14px }
 .loading .illustration, .loading #hint { display: none }
-.illustration { position: relative; width: 116px; height: 88px; margin-bottom: 2px }
-.illustration::before, .illustration > div {
-  content: "";
-  position: absolute;
-  inset: 5px 2px 0;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--sub) 32%, transparent);
-  background: var(--panel);
-  box-shadow: 0 5px 12px #0000000d;
-}
-.illustration::before { transform: rotate(-10deg) translate(-8px,-6px); background: var(--field) }
-.illustration > div { transform: rotate(4deg) translate(5px,1px); padding-top: 18px }
-.illustration > div::before { content:""; position:absolute; top: 16px; left: 0; right: 0; height: 1px; background: var(--line) }
-.illustration > div::after { content:""; position:absolute; top: 7px; left: 8px; width: 4px; height: 4px; border-radius: 50%; background: var(--sub); box-shadow: 7px 0 var(--sub),14px 0 var(--sub); opacity: .65 }
-#actions { flex: none; justify-content: space-between; padding: 15px 20px; gap: 14px; border-top: 1px solid var(--line) }
+.illustration { display: flex; align-items: center; justify-content: center; min-height: 0; flex: 0 1 118px }
+.illustration img { width: 82px; height: 82px; object-fit: contain; max-height: 100%; filter: drop-shadow(0 4px 5px #161f4412) }
+#empty.has-pet .illustration { flex-basis: 136px }
+#empty.has-pet .illustration img { width: 136px; height: 136px }
+#empty.home.has-pet .illustration { flex-basis: 164px }
+#empty.home.has-pet .illustration img { width: 164px; height: 164px }
+#local-note { display: flex; align-items: center; gap: 5px; margin-top: 16px }
+#local-note svg { width: 14px; height: 14px }
+#empty:not(.home) .buttons:not(:has(button:not([hidden]))) { display: none }
+#actions { flex: none; justify-content: space-between; padding: 9px 18px 9px 14px; gap: 14px; border-top: 1px solid var(--line); background: var(--panel) }
 .recipient, #reply > div { min-width: 0 }
-#destination { font-weight: 500 }
-#scope { margin-top: 3px; font-size: 12px; color: var(--sub) }
+.recipient button { display: block; text-align: left; padding-inline: 5px; max-width: 100%; height: 24px; line-height: 24px; border-radius: 5px }
+#destination {
+  color: var(--ink); font-weight: 500; font-size: 13px; user-select: text;
+  height: auto; min-height: 24px; line-height: 18px; padding-block: 3px;
+  white-space: normal; overflow-wrap: anywhere; max-height: 60px;
+}
+#destination.missing { color: var(--warning) }
+#scope { font-size: 12px; color: var(--sub); font-weight: 400 }
+#scope::after { content: ""; display: inline-block; margin: 0 0 3px 8px; width: 5px; height: 5px; transform: rotate(45deg); border: solid currentColor; border-width: 0 1px 1px 0 }
+#setup-help { height: 24px; color: var(--accent); padding-inline: 4px }
+#actions .buttons button { min-width: 78px }
+#actions .buttons #observe { min-width: 113px }
+#actions .buttons #pause { min-width: 72px }
 #observe svg { fill: currentColor; stroke-width: 1; width: 15px }
 #stop:hover { color: var(--warning) }
-#reply { display: flex; flex: none; gap: 11px; padding: 12px 20px; background: var(--panel); border-top: 1px solid var(--line) }
+#reply { display: flex; flex: none; gap: 10px; align-items: center; padding: 9px 18px; background: var(--chrome); border-top: 1px solid var(--line) }
+#reply img { object-fit: contain; border-radius: 7px }
+#reply[data-outcome=error] .reply-info, #reply[data-outcome=not-delivered] .reply-info { color: var(--warning) }
 .reply-info { font-size: 12px; color: var(--sub); gap: 10px }
 #recent-reply-text { user-select: text; overflow-wrap: anywhere; margin-top: 3px; max-height: 15vh; overflow: auto; white-space: pre-wrap }
 .feedback { font-size: 12px; color: var(--sub); flex: none; max-height: 18vh; overflow: auto }
@@ -146,8 +181,8 @@ dialog {
   color: inherit;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 0 16px 60px #0003;
+  border-radius: 12px;
+  box-shadow: 0 14px 45px #0003;
   padding: 22px 24px 18px;
   max-height: calc(100vh - 32px);
   overscroll-behavior: contain;
@@ -181,75 +216,107 @@ input[role=switch]:checked::before { margin-left: auto; background: var(--on-acc
 #key-fields { margin: 14px 0 }
 #key-fields input { width: 52%; cursor: pointer; text-align: center; font-variant-numeric: tabular-nums }
 #key-fields .field { margin-top: 8px }
-#picker { width: min(460px,92vw) }
-.picker-title { justify-content: space-between; margin-bottom: 13px }
+#picker { width: min(482px,94vw); padding: 19px 21px 16px }
+#picker[open] { display: flex; flex-direction: column }
+#picker > :not(#windows) { flex: none }
+.picker-title { justify-content: space-between }
 .picker-title h2 { margin: 0 }
-#search { width: 100%; height: 36px }
-#follow-settings .field { margin: 14px 0 }
-#follow-disclosure { color: var(--ink); overflow-wrap: anywhere; margin-top: 9px }
-#picker[data-mode=follow] #windows { max-height: clamp(85px, 100vh - 455px, 205px) }
-#picker[data-mode=follow] #windows button::before {
+#search-line { position: relative }
+#search-line > svg { position: absolute; top: 50%; left: 11px; color: var(--sub); transform: translateY(-50%); pointer-events: none }
+#search { width: 100%; padding-left: 35px; height: 35px }
+#follow-settings .field { margin: 0 }
+#follow-scope span { margin-right: auto }
+#follow-scope label { display: flex; align-items: center; gap: 6px; cursor: pointer; min-height: 30px; padding-inline: 4px }
+#follow-scope input { width: 15px; height: 15px; margin: 0; cursor: pointer; accent-color: var(--accent) }
+#follow-settings p { margin: 6px 0 11px }
+#follow-disclosure, #picker-status { overflow-wrap: anywhere; margin-top: 8px }
+#follow-disclosure { color: var(--ink) }
+#follow-disclosure.wide-access { color: var(--warning) }
+#picker footer { padding-top: 12px; margin-top: 13px }
+#windows { margin: 8px -4px 0; max-height: 266px; overflow-y: auto; scrollbar-width: thin; min-height: 0 }
+#windows:empty { display: none }
+#windows:not(:empty) { min-height: 44px }
+#follow-disclosure { white-space: pre-line; max-height: 5em; overflow-y: auto }
+#windows button { width: 100%; padding: 0 10px; justify-content: flex-start; gap: 10px; height: 43px; font-size: 13px; color: var(--ink) }
+#windows img { width: 21px; height: 21px; object-fit: contain }
+#windows i { width: 18px; height: 15px; margin: 0 2px 0 1px; flex: none; border: 1.5px solid var(--sub); border-radius: 3px; position: relative }
+#windows i::before { content: ""; position: absolute; top: 3px; left: 0; right: 0; border-top: 1.5px solid var(--sub) }
+#windows button + button { margin-top: 1px }
+#windows small { margin-left: auto; font-size: 12px; color: var(--sub) }
+#windows button[aria-current=true], #windows button[aria-pressed=true] { color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent) }
+#windows button:focus-visible { outline-offset: -2px }
+#picker[data-mode=follow] #windows button::after {
   content: "";
+  margin-left: auto;
   display: grid;
   place-content: center;
-  width: 15px;
-  height: 15px;
+  width: 15px; height: 15px;
   border-radius: 4px;
   border: 1px solid var(--sub);
   flex: none;
 }
-#picker[data-mode=follow] #windows button[aria-pressed=true]::before {
+#picker[data-mode=follow] #windows button:has(small)::after { margin-left: 0 }
+#picker[data-mode=follow] #windows button[aria-pressed=true]::after {
   content: "✓";
   background: var(--accent);
   color: var(--on-accent);
   border-color: transparent;
 }
-#picker[open][data-mode=follow] { display: flex; flex-direction: column }
-#picker[data-mode=follow] > :not(#windows) { flex: none }
-#picker[data-mode=follow] #windows { min-height: 40px }
-@media (max-height: 500px) {
-  #picker[data-mode=follow] { padding-block: 11px }
-  #picker[data-mode=follow] .picker-title { margin: 0 }
-  #picker[data-mode=follow] #modes, #follow-settings .field { margin: 6px 0 }
-  #picker[data-mode=follow] #search, #picker[data-mode=follow] select { height: 30px }
-  #picker[data-mode=follow] #windows { margin-block: 5px 0 }
-  #picker[data-mode=follow] #windows button { height: 30px }
-  #picker[data-mode=follow] footer { margin-top: 6px; padding-top: 8px }
-  #follow-disclosure { margin-top: 4px }
-}
-#windows { margin: 10px -4px; max-height: min(260px,100vh - 242px); overflow: auto }
-#windows button { width: 100%; padding: 0 10px; justify-content: flex-start; height: 36px; font-size: 13px; color: var(--ink) }
-#windows button[aria-current=true] { color: var(--accent) }
-#windows button[aria-current=true]::after { content: "✓"; margin-left: auto }
-#windows button:focus-visible { outline-offset: -2px }
 @media (max-width: 690px) {
-  #actions, #reply { padding: 10px 13px }
-  .buttons button { height: 34px; padding-inline: 12px }
-  #tools { padding: 0 6px; gap: 2px; height: 43px }
-  #frame-size { margin-inline: 5px }
-  #preview span { display: none }
-  #views:not([hidden]) ~ #frame-size { display: none }
-  #target { min-width: 105px }
+  #actions { padding: 7px 12px 7px 8px; gap: 6px }
+  #reply { padding: 7px 12px }
+  #actions .buttons { gap: 6px }
+  #actions .buttons button, #actions .buttons #observe, #actions .buttons #pause { min-width: 0; height: 34px; padding-inline: 12px }
+  #tools { padding: 0 6px; gap: 2px; height: 40px }
+  #frame-size { margin-inline: 4px }
+  #views button { padding-inline: 7px }
+  #target { min-width: 80px; padding-inline: 6px }
   .recipient { flex: 1 }
-  #destination, #scope { overflow-wrap: anywhere; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical }
+  #persona-current { max-width: 74px }
+
 }
 @media (max-width: 575px) {
   .titlebar { padding-left: 9px; gap: 3px }
   .titlebar button { padding-inline: 6px }
   #state { margin-left: 4px }
-  #state::before { display: none }
-  #actions { gap: 7px }
-  .buttons { gap: 5px }
-  .buttons button { padding-inline: 10px }
+  #persona-current { max-width: 55px }
+  #actions .buttons button { padding-inline: 10px }
+  #views:not([hidden]) ~ #frame-size { max-width: 94px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
 }
-@media (max-height: 440px) {
-  #empty h2 { margin-top: 14px }
-  #empty .buttons { margin-top: 15px }
-  #reply { padding-block: 7px }
+@media (max-height: 500px) {
+  #picker { padding: 11px 16px }
+  #picker #modes, #follow-settings p { margin-block: 6px }
+  #picker #search, #picker select, #picker .field { height: 30px; min-height: 30px }
+  #windows { margin-top: 5px }
+  #windows:not(:empty) { min-height: 32px }
+  #windows button { height: 32px }
+  #follow-disclosure, #picker-status { margin-top: 5px }
+  #picker footer { margin-top: 7px; padding-top: 8px }
+  #empty { padding: 8px }
+  #empty .illustration img { max-width: min(28vh,112px); max-height: 28vh }
+  #empty.home h2 { font-size: 19px }
+  #empty .illustration { max-height: 28vh }
+  #empty h2 { margin-top: 5px }
+  #empty .buttons { margin-top: 14px }
+  #local-note { margin-top: 10px }
+  #reply { padding-block: 5px }
   #recent-reply-text { max-height: 10vh }
   dialog { padding: 14px 18px }
   dialog .field { margin-top: 7px }
   dialog footer { margin-top: 12px; padding-top: 10px }
+}
+@media (max-height: 440px) {
+  #empty:not(.home) .illustration { display: none }
+  #actions { padding-block: 4px }
+  #reply img { width: 24px; height: 24px }
+  #reply > div { display: flex; align-items: center; gap: 8px }
+  #recent-reply-text { margin: 0 }
+  .reply-info { flex: none }
+  .reply-info time { display: none }
+  .feedback p:not(:empty) { padding: 4px 12px }
+  #key-fields { margin: 8px 0 }
+  #keys-dialog .field { margin-top: 4px }
+  #keys-dialog input { height: 29px }
 }
 
 /* Persona library */

@@ -1,6 +1,6 @@
 {
   "name": "dsh-pet-eyes",
-  "version": "0.3.0-dev.6",
+  "version": "0.3.0-dev.7",
   "private": true,
   "description": "为 DeepSeek Harness 桌宠提供可选的屏幕观察能力",
   "type": "module",
@@ -19,7 +19,7 @@
   ],
   "scripts": {
     "build:windows": "powershell.exe -NoProfile -File native/build.ps1",
-    "check": "node --check src/index.js && node --check src/pet-client.js && node --check src/preview-launcher.js && node --check src/client.js && node --check src/pet-menu.js && node --check src/look.js && node --check src/observe.js && node --check src/vision.js && node --check src/personas.js && node --check src/control-settings.js && node --check preview/foreground.cjs && node --check preview/main.cjs && node --check preview/preload.cjs && node --check preview/frame-change.js && node --check preview/shortcuts.cjs && node --check preview/shortcuts.js && node --check preview/renderer.js && node --check preview/controls.js && node --check preview/personas.js",
+    "check": "node --check src/index.js && node --check src/pet-client.js && node --check src/preview-launcher.js && node --check src/client.js && node --check src/pet-menu.js && node --check src/look.js && node --check src/observe.js && node --check src/vision.js && node --check src/personas.js && node --check src/control-settings.js && node --check preview/foreground.cjs && node --check preview/main.cjs && node --check preview/preload.cjs && node --check preview/frame-change.js && node --check preview/shortcuts.cjs && node --check preview/shortcuts.js && node --check preview/renderer.js && node --check preview/controls.js && node --check preview/personas.js && node --check preview/workspace.js",
     "test": "node --test test/*.test.js"
   },
   "dsh": {

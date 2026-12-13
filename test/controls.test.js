@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createControlSettings } from '../src/control-settings.js'
+import { createPetActions } from '../src/pet-menu.js'
 import { createLook } from '../src/look.js'
 import { createObserver } from '../src/observe.js'
 import shortcuts from '../preview/shortcuts.cjs'
@@ -129,4 +130,42 @@ test('pausing aborts the pending sample and stays paused until a fresh focus eve
   } finally {
     observer.stop()
   }
+})
+
+test('a manual request with no pinned snapshot never captures a fresh frame', async () => {
+  const calls = []
+  const look = createLook({
+    resolve: async () => { calls.push('resolve') },
+    preview: { capture: () => calls.push('capture'), notify: async message => calls.push(message) },
+  })
+  await look.run('main', 'key')
+  assert.equal(calls.length, 1)
+  assert.match(calls[0], /本机快照/)
+})
+
+test('pet art uses local avatar or stock sticker, without passing settings, oversized data or markup to the preview', async t => {
+  let avatar = 'standard'
+  let type = 'image/png'
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url.origin, 'http://127.0.0.1:8000')
+    assert.equal(options.redirect, 'error')
+    calls.push(url.pathname)
+    if (url.pathname.endsWith('/config')) return Response.json({ main: { pets: [{ id:'main', whisperPrompt:'private' }] } })
+    const payload = url.search ? avatar : url.pathname.endsWith('/logo') ? 'standard' : 'sticker'
+    return new Response(payload, { headers: { 'content-type': type } })
+  })
+  const pet = createPetActions(() => 'http://127.0.0.1:8000')
+  assert.deepEqual(await pet.artwork('main'), { ok:true, image:'data:image/png;base64,' + Buffer.from('sticker').toString('base64') })
+  avatar = 'mine'
+  assert.deepEqual(await pet.artwork('main'), { ok:true, image:'data:image/png;base64,' + Buffer.from('mine').toString('base64') })
+  avatar = 'x'.repeat(600_000)
+  type = 'image/svg+xml'
+  assert.equal((await pet.artwork('main')).ok, false)
+  type = 'image/png'
+  // Oversized custom image falls back to a safe local sticker.
+  assert.equal((await pet.artwork('main')).image.length < 100, true)
+  const count = calls.length
+  await assert.rejects(createPetActions(() => 'https://example.invalid').artwork('main'), /local host/)
+  assert.equal(calls.length, count)
 })

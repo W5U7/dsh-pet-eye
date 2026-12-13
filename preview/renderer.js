@@ -8,7 +8,7 @@ const statusLabel = byId('status')
 const image = byId('frame')
 const pendingFrames = new Map()
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
-const replyStates = { reply: '已发给桌宠', 'not-delivered': '气泡未送达', error: '请求失败', cancelled: '已中止' }
+const replyStates = { requesting: '等待模型回复', received: '已收到回复', reply: '已发给桌宠', 'not-delivered': '气泡未送达', error: '请求失败', cancelled: '已中止' }
 const messages = {
   closed: '窗口已关闭，请重新选择。',
   minimized: '窗口已最小化，请先恢复窗口。',
@@ -32,6 +32,34 @@ let manual = null
 let listing = false
 let stopping = false
 let lastStatus = ''
+let welcome = '今天一起看点什么？'
+const homeHint = '选一个窗口预览，或跟随你正在用的窗口。'
+const recentPicks = []
+function home() {
+  statusLabel.textContent = welcome
+  byId('hint').textContent = homeHint
+}
+
+function frameAge() {
+  const stamp = byId('frame-size')
+  const frame = recentView ? recent : snapshot
+  stamp.hidden = !frame
+  if (!frame) {
+    stamp.textContent = stamp.title = ''
+    return
+  }
+  const seconds = Math.max(0, Math.floor((Date.now() - frame.at) / 1000))
+  const age = seconds < 10 ? '刚刚' : seconds < 60 ? seconds + ' 秒前'
+    : seconds < 3600 ? Math.floor(seconds / 60) + ' 分钟前' : Math.floor(seconds / 3600) + ' 小时前'
+  const prefix = recentView && recent?.beforeJpeg ? beforeView ? '变化前 · ' : '变化后 · ' : ''
+  stamp.textContent = prefix + age
+  stamp.dateTime = new Date(frame.at).toISOString()
+  stamp.title = (frame.size ? frame.size + ' · ' : '') + (recentView ? '请求于 ' : '截取于 ') + clock.format(frame.at)
+  stamp.classList.toggle('aged', !recentView && seconds >= 120)
+  if (!recentView && !watching?.following) byId('look').title = '发送 ' + clock.format(frame.at) + ' 的本机快照，不重新截图'
+}
+setInterval(frameAge, 5000)
+
 
 function intervalText(ms) {
   return ms < 60000 ? ms / 1000 + ' 秒' : ms / 60000 + ' 分钟'
@@ -44,18 +72,37 @@ function updateControls() {
   const following = watching?.following
   const prefs = following ? watching.prefs : selection?.prefs
   const state = byId('state')
-  state.textContent = watching
-    ? watching.held ? '手动暂停' : watching.focus ? '正在陪看' : watching.seen ? '自动暂停' : '等待切回'
-    : manual ? '正在查看' : selection?.loading ? '生成快照中' : snapshot ? '待命' : selection ? '等待重试' : ''
-  if (following && !watching.held) state.textContent = watching.focus ? '正在跟随' : '等待前台'
-  state.dataset.tone = watching ? watching.focus ? 'live' : 'paused' : ''
+  const pending = recent?.state === 'requesting'
+  const preparing = manual && !pending && recent?.state !== 'received'
+  let label = selection?.loading ? '生成快照中' : snapshot ? '本机预览' : selection ? '等待重试' : ''
+  if (watching) {
+    label = watching.held ? '已暂停' : watching.focus ? (following ? '跟随中' : '陪看中')
+      : following ? '等待前台' : watching.seen ? '自动暂停' : '等待切回'
+    if (following && watching.captureFailed && watching.focus) label = '采集受限'
+  }
+  if (pending && (manual || (watching?.focus && !watching.held))) label = '正在请求'
+  else if (preparing) label = '准备发送'
+  if (state.textContent !== label) state.textContent = label
+  state.dataset.tone = pending || preparing ? 'request' : watching
+    ? watching.focus && !watching.captureFailed ? 'live' : 'paused' : ''
   byId('observe-status').textContent = watching
-    ? watching.held || watching.focus ? '' : watching.seen ? '切回所选窗口后自动继续。' : '切回所选窗口开始陪看，第一帧仅在本机比对。'
-    : recentView ? '正在查看已发送的图片，切回本机快照后可再次发送。' : lastStatus
+    ? watching.held ? '已手动暂停，点击「继续」才会恢复。' : watching.focus ? '' : watching.seen
+      ? '当前未采集，切回所选窗口后自动继续。' : '切回所选窗口开始陪看，首帧仅在本机比对。'
+    : recentView ? '正在查看最近请求。切回本机快照后可再次发送。' : lastStatus
   if (following) renderFollowing()
+  else if (selection && snapshot && !recentView && !watching && !manual) {
+    if (snapshot.title !== byId('target-name').textContent) {
+      byId('observe-status').textContent = '窗口标题已变化。「看一下」仍发送这张快照，需要新内容请先刷新。'
+    }
+  }
+  if (recentView && !following && watching) byId('observe-status').textContent = '这是最近请求的画面。切回本机快照后可手动发送。'
   byId('refresh').disabled = listing
   byId('tools').hidden = byId('actions').hidden = !selection && !following
-  byId('pick').hidden = Boolean(selection || following)
+  byId('pick-follow').hidden = byId('local-note').hidden = byId('pick').hidden = Boolean(selection || following)
+  byId('empty').classList.toggle('home', !selection && !following)
+  byId('setup-help').hidden = Boolean(destination)
+  byId('local-note').querySelector('span').textContent = destination
+    ? '选窗只在本机预览，开始跟随前会确认范围。' : '仅本机预览，发送前请配置视觉模型。'
   byId('look').hidden = Boolean(following)
   byId('preview').hidden = Boolean(following || recentView || !snapshot)
   byId('preview').disabled = !bound || !prefs || busy
@@ -64,12 +111,12 @@ function updateControls() {
   byId('options').disabled = Boolean(selection?.loading)
   byId('options').title = prefs ? '调整陪看偏好' : '调整全局默认偏好'
   const scope = byId('scope')
-  const range = !following ? '整窗 · 单次 1 张'
-    : watching.limit ? '限定 ' + watching.limit + ' 个窗口' : '全部可用窗口'
-  scope.textContent = prefs
-    ? range + ' · 陪看 ' + (prefs.compareFrames ? '2' : '1') + ' 张，最短 ' + intervalText(prefs.requestIntervalMs)
-    : ''
-  scope.title = scope.textContent
+  const range = !following ? '整窗 · 单次 1 张' : watching.limit ? '仅选中 ' + watching.limit + ' 个窗口' : '全部可用窗口'
+  scope.textContent = prefs ? range + ' · 陪看 ' + (prefs.compareFrames ? '2' : '1') + ' 张，最短 ' + intervalText(prefs.requestIntervalMs) : ''
+  scope.hidden = !prefs
+  scope.disabled = byId('options').disabled
+  scope.title = scope.textContent + '。画面明显变化且达到间隔才会发送。点击调整陪看偏好'
+  byId('destination').classList.toggle('missing', !destination)
   byId('look').disabled = !ready || busy || recentView
   byId('look').title = recentView ? '请切回本机快照再发送' : '发送当前本机快照一张'
   byId('observe').hidden = Boolean(watching)
@@ -86,9 +133,7 @@ function updateControls() {
   image.hidden = recentView || !snapshot
   byId('empty').hidden = recentView || Boolean(snapshot)
   byId('reply').hidden = !recent
-  byId('frame-size').textContent = recentView && recent
-    ? (recent.beforeJpeg ? beforeView ? '变化前 · ' : '变化后 · ' : '') + clock.format(recent.at)
-    : snapshot ? snapshot.size + ' · ' + clock.format(snapshot.at) : ''
+  frameAge()
   byId('surface').classList.toggle('loading', Boolean(selection?.loading))
 }
 
@@ -133,59 +178,85 @@ function windowOptions(windows) {
   for (const { title } of windows) totals.set(title, (totals.get(title) ?? 0) + 1)
   const seen = new Map()
   const options = []
-  for (const { title, id } of windows) {
+  for (const { title, id, icon } of windows) {
     const ordinal = (seen.get(title) ?? 0) + 1
     seen.set(title, ordinal)
     const label = totals.get(title) > 1 ? title + '（窗口 ' + ordinal + '）' : title
-    options.push({ label, id })
+    options.push({ label, id, icon: icon?.startsWith('data:image/png;base64,') ? icon : null })
   }
   return options
 }
 
 function canRefresh() {
-  return document.hasFocus() && !document.querySelector('dialog[open]')
+  return selection && document.hasFocus() && !document.querySelector('dialog[open]')
+}
+
+function targetIcon(id) {
+  const icon = windows.find(item => item.id === id)?.icon
+  const img = byId('target-icon')
+  if (icon && img.src !== icon) img.src = icon
+  img.hidden = !icon
+  target.firstElementChild.toggleAttribute('hidden', Boolean(icon))
 }
 
 function updateTargetName() {
   if (watching?.following) return
   const name = windows.find(item => item.id === selection?.id)?.label || '选择窗口'
+  targetIcon(selection?.id)
   byId('target-name').textContent = name
   target.title = '更换窗口 · ' + name
   target.setAttribute('aria-label', target.title)
 }
 
+let reloadPicker = false
 async function loadWindows(automatic = false) {
-  if (listing || (automatic && !canRefresh())) return
+  if (automatic && !canRefresh()) return
+  if (listing) {
+    if (!automatic) reloadPicker = true
+    return
+  }
   const current = selection
   listing = true
   updateControls()
   try {
-    const result = await api.list(current?.id, current?.owner)
+    const result = await api.list(current?.id, current?.owner, !automatic)
     if (current !== selection) return
     if (!result.ok) throw new Error()
     listError = false
+    const cached = new Map(windows.map(w => [w.id, w.icon]))
     windows = windowOptions(result.windows)
+    if (automatic) for (const item of windows) item.icon = cached.get(item.id)
+    for (let i = recentPicks.length - 1; i >= 0; i--) {
+      if (!windows.some(w => w.id === recentPicks[i])) recentPicks.splice(i, 1)
+    }
     if (current && !windows.some(item => item.id === current.id)) {
       forgetSelection(messages.closed)
       void api.selectionChanged(null)
     }
     updateTargetName()
     if (!selection && !watching?.following && ![messages.closed, messages['confirmation-required']].includes(statusLabel.textContent)) {
-      statusLabel.textContent = windows.length ? '和桌宠一起看' : '打开一个应用后再选窗'
+      if (windows.length) home()
+      else statusLabel.textContent = '打开一个应用后再选窗'
     }
   } catch {
     listError = true
     if (!selection && !watching?.following) statusLabel.textContent = '暂时无法读取窗口，请重新选窗'
   } finally {
     listing = false
-    if (byId('picker').open) renderWindows()
+    if (byId('picker').open) {
+      renderWindows()
+      if (reloadPicker) {
+        reloadPicker = false
+        void loadWindows()
+      }
+    } else reloadPicker = false
     updateControls()
   }
 }
 
 // One selection object per binding. A slow response from an old selection must never repaint a new one.
 async function chooseWindow(id) {
-  forgetSelection('和桌宠一起看')
+  forgetSelection(welcome)
   const current = selection = id ? { id, loading: true } : null
   updateTargetName()
   if (id) statusLabel.textContent = '正在连接窗口…'
@@ -208,7 +279,13 @@ async function chooseWindow(id) {
     if (current !== selection) return
     if (!prefs.ok) return showFailure('options-unavailable')
     current.prefs = prefs
-    await refreshSnapshot(current)
+    const resultSnapshot = await refreshSnapshot(current)
+    if (resultSnapshot.ok && current === selection) {
+      const index = recentPicks.indexOf(id)
+      if (index >= 0) recentPicks.splice(index, 1)
+      recentPicks.unshift(id)
+      recentPicks.length = Math.min(3, recentPicks.length)
+    }
   } catch {
     if (current && current === selection) showFailure('unavailable')
   } finally {
@@ -248,7 +325,7 @@ async function readFrame(current, focus, maxEdge) {
   }
 }
 
-async function refreshSnapshot(current, forPet = false) {
+async function refreshSnapshot(current) {
   if (!current?.target || selection !== current) return { ok: false, reason: 'selection-required' }
   current.loading = true
   clearSnapshot()
@@ -257,7 +334,7 @@ async function refreshSnapshot(current, forPet = false) {
   notice.textContent = ''
   lastStatus = ''
   try {
-    const result = await readFrame(current, undefined, forPet ? 1600 : 1280)
+    const result = await readFrame(current, undefined, 1280)
     if (selection !== current) return { ok: false, reason: 'paused' }
     if (!result.ok) {
       showFailure(result.reason)
@@ -275,7 +352,7 @@ async function refreshSnapshot(current, forPet = false) {
     if (selection !== current || image.src !== jpeg) return { ok: false, reason: 'paused' }
     snapshot = {
       id: crypto.randomUUID(), key: current.target.key, jpeg, at: Date.now(),
-      size: image.naturalWidth + ' × ' + image.naturalHeight,
+      size: image.naturalWidth + ' × ' + image.naturalHeight, title: byId('target-name').textContent,
     }
     return { ok: true }
   } catch {
@@ -293,12 +370,20 @@ function exportFrame(sample, comparisonSession = null) {
   return { ok: true, ...sample, destination }
 }
 
-async function lookOnce() {
-  if (manual || byId('look').disabled || !snapshot) return
-  const current = manual = { id: snapshot.id, key: snapshot.key }
+// The menu, global shortcut and preview button all pin the exact same displayed JPEG.
+function beginLook(key, menu) {
+  if (!key || manual || key !== selection?.target?.key || !snapshot?.id || byId('look').disabled
+    || document.querySelector('dialog[open], :popover-open')) return null
+  manual = { id: snapshot.id, key, menu }
   lastStatus = ''
-  notice.textContent = '正在请桌宠看这张快照…'
+  notice.textContent = '正在准备这张快照…'
   updateControls()
+  return manual
+}
+
+async function lookOnce() {
+  const current = beginLook(selection?.target?.key, false)
+  if (!current) return
   const result = await api.look(current.key, current.id).catch(() => null)
   if (manual !== current) return
   manual = null
@@ -306,18 +391,33 @@ async function lookOnce() {
   updateControls()
 }
 
+window.beginMenuLook = key => {
+  const current = beginLook(key, true)
+  if (!current) return { ok: false }
+  // Release the UI if the host disconnects between reserving and requesting the frame.
+  current.guard = setTimeout(() => {
+    if (manual === current) {
+      manual = null
+      notice.textContent = '请求未完成，请确认快照后重试。'
+      updateControls()
+    }
+  }, 45_000)
+  return { ok: true, snapshotId: current.id }
+}
+window.finishMenuLook = id => {
+  if (manual?.menu && manual.id === id) {
+    clearTimeout(manual.guard)
+    manual = null
+    updateControls()
+  }
+  return { ok: true }
+}
+
 window.captureForPet = async (key, next, snapshotId) => {
   if (!key || key !== selection?.target?.key) return { ok: false, reason: 'confirmation-required' }
-  if (snapshotId) {
-    if (manual?.id !== snapshotId || snapshot?.id !== snapshotId || snapshot.key !== key
-      || destination?.endpoint !== next?.endpoint || destination?.model !== next?.model) {
-      return { ok: false, reason: 'stale-snapshot' }
-    }
-  } else {
-    if (manual || selection.loading) return { ok: false, reason: 'unavailable' }
-    window.setVisionDestination(next)
-    const captured = await refreshSnapshot(selection, true)
-    if (!captured.ok) return captured
+  if (!snapshotId || manual?.id !== snapshotId || snapshot?.id !== snapshotId || snapshot.key !== key
+    || !next || !destination || destination.endpoint !== next.endpoint || destination.model !== next.model) {
+    return { ok: false, reason: 'stale-snapshot' }
   }
   return exportFrame({ frameId: crypto.randomUUID(), jpeg: snapshot.jpeg, key })
 }
@@ -327,9 +427,10 @@ window.setVisionDestination = (next) => {
   const changed = Boolean(destination)
   destination = next
   const label = byId('destination')
-  label.textContent = next ? next.model + ' · ' + new URL(next.endpoint).host : messages['vision-required']
+  label.textContent = next ? '发往 ' + new URL(next.endpoint).host : '尚未配置视觉模型 · 查看设置方式'
   label.title = next ? '图片发往 ' + next.endpoint + ' · ' + next.model : ''
   if (byId('picker').open) byId('picker').close()
+  if (byId('privacy-dialog').open) byId('privacy-dialog').close()
   if (changed || selection || watching?.following) {
     void stopWatching()
     clearRecent()
@@ -349,11 +450,15 @@ function renderFollowing() {
   const current = watching
   const name = current.source?.title || (snapshot && '上次 · ' + current.lastTitle)
   byId('target-name').textContent = '跟随前台' + (name ? ' · ' + name : '')
+  targetIcon(current.source?.id)
   target.title = '切换观察目标'
   target.setAttribute('aria-label', target.title)
   byId('observe-status').textContent = !current.focus && snapshot
-    ? (current.held ? '跟随已暂停。' : '当前未采集。') + (recentView ? '这里显示最近发送的画面。' : '这里显示上次的本机快照。') : ''
-  if (snapshot) return
+    ? (current.held ? '跟随已暂停。' : '当前未采集。') + (recentView ? '这里显示最近请求的画面。' : '这里显示上次的本机快照。') : ''
+  if (snapshot) {
+    if (current.focus && current.captureFailed) byId('observe-status').textContent = '暂时无法采集，当前为上次的画面。'
+    return
+  }
   statusLabel.textContent = current.held ? '已暂停跟随' : current.captureFailed ? '此窗口暂时无法采集'
     : current.focus ? '正在生成本机快照…' : '等待前台窗口'
   byId('hint').textContent = current.held ? '点击「继续」后才会恢复观察。'
@@ -364,8 +469,7 @@ function renderFollowing() {
 function clearFollowView() {
   clearRecent()
   clearSnapshot()
-  statusLabel.textContent = '和桌宠一起看'
-  byId('hint').textContent = '固定一个窗口，或跟随当前使用的窗口。'
+  home()
   updateTargetName()
 }
 
@@ -564,22 +668,25 @@ api.onTargetLost((key) => {
 api.onLookStatus((message) => { notice.textContent = message })
 api.onObservationRecord((record) => {
   if ((!selection && !watching?.following) || !record?.frameId || !Number.isFinite(record.at)) return
-  if (record.state === 'sent') {
+  if (record.state === 'requesting') {
     const frame = pendingFrames.get(record.frameId)
     if (!frame) return
     pendingFrames.delete(record.frameId)
     recent = { ...frame, frameId: record.frameId, at: record.at }
     showFrame(recentView)
   } else if (record.frameId !== recent?.frameId || !Object.hasOwn(replyStates, record.state)) return
-  const pending = record.state === 'sent'
+  recent.state = record.state
+  byId('reply').dataset.outcome = record.state
+  const pending = record.state === 'requesting'
   const kind = record.mode === 'continuous' ? '陪看' : '看一下'
   byId('recent-reply-state').textContent = kind + ' · ' + (recent.beforeJpeg ? '2 张' : '1 张') + ' · '
-    + (pending ? '等待回复' : replyStates[record.state])
+    + replyStates[record.state]
   byId('recent-reply-time').dateTime = new Date(record.at).toISOString()
   byId('recent-reply-time').textContent = clock.format(record.at)
-  byId('recent-reply-text').textContent = pending ? '正在分析这次发送的画面…'
+  byId('recent-reply-text').textContent = pending ? '正在分析画面…'
     : record.text || (record.state === 'cancelled' ? '本次请求已中止。' : '模型没有返回可用内容。')
   if (pending) notice.textContent = ''
+  updateControls()
 })
 
 api.onDefaults((prefs) => {
@@ -597,7 +704,7 @@ api.onShortcut(async (action) => {
     if (watching || manual) await stopByUser()
     return
   }
-  if (document.querySelector('dialog[open]')) return
+  if (document.querySelector('dialog[open], :popover-open')) return
   if (action === 'look' && !byId('look').disabled) return lookOnce()
   if (action === 'start' && !watching && !byId('observe').disabled) return startWatching()
   if (action === 'pause' && watching) return togglePause()
@@ -644,10 +751,11 @@ function setZoom(enabled) {
 byId('zoom').onclick = image.ondblclick = byId('recent-frame').ondblclick = () =>
   setZoom(!byId('surface').classList.contains('zoomed'))
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !document.querySelector('dialog[open]')) setZoom(false)
+  if (event.key === 'Escape' && !document.querySelector('dialog[open], :popover-open')) setZoom(false)
 })
 
 const refreshAutomatically = () => void loadWindows(true)
 window.addEventListener('focus', refreshAutomatically)
 setInterval(refreshAutomatically, 2500)
-void loadWindows()
+home()
+updateControls()

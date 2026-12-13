@@ -3,7 +3,7 @@ import { analyzeWindow, modelErrors, validJpeg, visionDestination } from './visi
 const captureErrors = {
   closed: '窗口已关闭，请重新选择。',
   minimized: '窗口已最小化，请恢复后再试。若刚选中此窗口，请重新选择。',
-  'selection-required': '请先在窗口预览中选择要观察的窗口。',
+  'selection-required': '请先在观察窗中选择窗口并确认本机快照。',
   'capture-unavailable': '未能无边框采集所选窗口，请重试或选择其他窗口。',
   'stale-snapshot': '快照或图片接收方已改变，请重新确认后再发送。',
   'image-too-large': '快照过大，请缩小窗口并刷新快照。',
@@ -21,6 +21,10 @@ export function createLook({ resolve, preview, pet }) {
   let active = null
 
   async function run(petId, key, snapshotId) {
+    if (!snapshotId) {
+      await preview.notify(captureErrors['selection-required'], true)
+      return
+    }
     if (active) {
       void preview.notify('正在分析上一张截图，请稍等。', true)
       return
@@ -61,7 +65,7 @@ export function createLook({ resolve, preview, pet }) {
         return
       }
 
-      const waiting = await inform('正在让视觉模型看这一帧…', false)
+      const waiting = await inform('正在准备这张快照…', false)
       if (!waiting?.ok || signal.aborted) return
       const confirmed = await preview.confirmCapture(captured.key, signal)
       if (signal.aborted) return
@@ -81,6 +85,7 @@ export function createLook({ resolve, preview, pet }) {
       }
 
       replyText = result.text
+      finish('received', replyText, replyAt)
       const displayed = await pet.say(petId, replyText, signal)
       if (signal.aborted) return
       finish(displayed.ok ? 'reply' : 'not-delivered', replyText, replyAt)

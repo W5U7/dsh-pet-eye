@@ -226,11 +226,11 @@ export function createPreviewLauncher({
     const send = (state, text, at) => {
       void command('observation-record', { record: { frameId, mode, state, text, at } })
     }
-    send('sent', '', Date.now())
+    send('requesting', '', Date.now())
     let finished = false
     return (state, text = '', at = Date.now()) => {
       if (finished) return
-      finished = true
+      if (state !== 'received') finished = true
       send(state, text, at)
     }
   }
@@ -242,6 +242,8 @@ export function createPreviewLauncher({
       disposed = true
       dismiss()
     },
+    menuSnapshot: (key, signal) => command('menu-snapshot', { key }, signal),
+    finishMenuLook: (snapshotId) => command('menu-finished', { snapshotId }),
     capture: (key, destination, signal, snapshotId) => command('capture', { key, destination, snapshotId }, signal),
     updateDefaults: (options) => command('defaults', { options }),
     confirmCapture: (key, signal) => command('capture-confirm', { key }, signal),
