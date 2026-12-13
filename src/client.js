@@ -5,315 +5,95 @@ window.__ModuleLoader__.load({
     const root = '/dsh-pet-eyes'
     const styles = `
 .dsh-eyes-settings {
-  --eyes-ink: var(--dsw-alias-label-primary, #eef2f8);
-  --eyes-muted: var(--dsw-alias-label-secondary, #a8b4c7);
-  --eyes-surface: var(--dsw-alias-bg-layer-1, #131a26);
-  --eyes-input: var(--dsw-alias-bg-layer-2, #101621);
-  --eyes-border: var(--dsw-alias-border-l2, #303b4d);
-  --eyes-accent: var(--dsw-alias-state-business-primary, #6c9fff);
-  --eyes-success: var(--dsw-alias-state-success-primary, #6cccaa);
-  --eyes-error: var(--dsw-alias-state-error-primary, #fa909f);
+  --ink: var(--dsw-alias-label-primary, light-dark(#1b2029, #eef1f6));
+  --subtle: var(--dsw-alias-label-secondary, light-dark(#5a626f, #adb5c2));
+  --line: var(--dsw-alias-border-l2, light-dark(#dde0e6, #323945));
+  --accent: var(--dsw-alias-button-info-fill, #3169cc);
+  --field: var(--dsw-alias-bg-layer-2, light-dark(#f6f7f9, #191e27));
   container: eyes-settings / inline-size;
-  display: grid;
-  gap: 14px;
   width: 100%;
   max-width: 620px;
-  color: var(--eyes-ink);
+  color: var(--ink);
   font-size: 13px;
   line-height: 1.55;
 }
-.dsh-eyes-settings .eyes-card {
-  min-width: 0;
-  padding: 16px;
-  border: 1px solid var(--eyes-border);
-  border-radius: 12px;
-  background: var(--eyes-surface);
-}
-.dsh-eyes-settings .eyes-preview {
-  border-color: color-mix(in srgb, var(--eyes-accent) 30%, var(--eyes-border));
-  background: linear-gradient(115deg,
-    color-mix(in srgb, var(--eyes-accent) 12%, var(--eyes-surface)),
-    var(--eyes-surface) 76%);
-}
-.dsh-eyes-settings .eyes-preview-main,
-.dsh-eyes-settings .eyes-model-heading,
-.dsh-eyes-settings .eyes-form-footer {
+.dsh-eyes-settings :is(h2, p) { margin: 0 }
+.dsh-eyes-settings h2, .dsh-eyes-settings .eyes-toggle { font-size: 14px; font-weight: 600 }
+.dsh-eyes-settings .eyes-row, .dsh-eyes-settings .eyes-toggle, .dsh-eyes-settings .eyes-footer {
   display: flex;
   align-items: center;
+  gap: 10px;
+}
+.dsh-eyes-settings .eyes-row {
   justify-content: space-between;
-  gap: 12px;
+  padding: 18px 0;
 }
-.dsh-eyes-settings .eyes-preview-main > div {
-  min-width: 0;
-}
-.dsh-eyes-settings .eyes-observation-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-  color: var(--eyes-ink);
-  font-weight: 600;
-  cursor: pointer;
-}
-.dsh-eyes-settings .eyes-observation-toggle:has(input:disabled) {
-  color: var(--eyes-muted);
-  cursor: default;
-}
-.dsh-eyes-settings .eyes-observation-toggle input {
+.dsh-eyes-settings .eyes-row > div { min-width: 0 }
+.dsh-eyes-settings .eyes-toggle { cursor: pointer; width: fit-content }
+.dsh-eyes-settings .eyes-toggle input {
   appearance: none;
-  flex: none;
+  cursor: pointer;
+  margin: 0;
+  padding: 3px;
   width: 32px;
   height: 18px;
-  margin: 0;
-  padding: 2px;
-  border: 1px solid var(--eyes-border);
-  border-radius: 999px;
-  background: var(--eyes-input);
-  cursor: inherit;
+  background: var(--subtle);
+  border-radius: 12px;
+  border: 0;
+  box-sizing: border-box;
 }
-.dsh-eyes-settings .eyes-observation-toggle input::before {
+.dsh-eyes-settings .eyes-toggle input::before {
+  content: "";
   display: block;
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: var(--eyes-muted);
-  content: "";
-}
-.dsh-eyes-settings .eyes-observation-toggle input:checked {
-  border-color: var(--dsw-alias-button-info-fill, #326bce);
-  background: var(--dsw-alias-button-info-fill, #326bce);
-}
-.dsh-eyes-settings .eyes-observation-toggle input:checked::before {
-  margin-left: auto;
   background: #fff;
 }
-.dsh-eyes-settings .eyes-request-interval {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 14px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--eyes-border);
-}
-.dsh-eyes-settings .eyes-request-interval label {
-  font-weight: 600;
-}
-.dsh-eyes-settings .eyes-request-interval .eyes-input {
-  width: auto;
-  min-width: 115px;
-}
-.dsh-eyes-settings .eyes-heading {
-  margin: 0;
-  color: var(--eyes-ink);
-  font-size: 16px;
-  line-height: 1.35;
-  font-weight: 650;
-}
-.dsh-eyes-settings .eyes-description {
-  margin: 5px 0 0;
-  color: var(--eyes-muted);
-}
-.dsh-eyes-settings .eyes-model-status {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 8px;
-  border: 1px solid var(--eyes-border);
-  border-radius: 999px;
-  color: var(--eyes-muted);
-  font-size: 11px;
-  white-space: nowrap;
-}
-.dsh-eyes-settings .eyes-model-status::before {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  content: "";
-}
-.dsh-eyes-settings .eyes-model-status[data-tone="success"] {
-  color: var(--eyes-success);
-}
-.dsh-eyes-settings .eyes-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
-  margin-top: 15px;
-}
-.dsh-eyes-settings .eyes-field {
-  display: grid;
-  min-width: 0;
-  align-content: start;
-  gap: 5px;
-  font-weight: 550;
-}
-.dsh-eyes-settings .eyes-field-wide {
-  grid-column: 1 / -1;
-}
-.dsh-eyes-settings .eyes-optional {
-  margin-left: 6px;
-  color: var(--eyes-muted);
-  font-size: 11px;
-  font-weight: 400;
-}
-.dsh-eyes-settings .eyes-input {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  min-height: 36px;
-  padding: 6px 10px;
-  border: 1px solid var(--eyes-border);
-  border-radius: 7px;
-  background: var(--eyes-input);
-  color: var(--eyes-ink);
-  font: inherit;
-  font-weight: 400;
-}
-.dsh-eyes-settings .eyes-input::placeholder {
-  color: var(--eyes-muted);
-  opacity: .8;
-}
-.dsh-eyes-settings .eyes-input:focus {
-  border-color: var(--eyes-accent);
-}
-.dsh-eyes-settings .eyes-clear-key {
-  display: flex;
-  width: fit-content;
-  align-items: center;
-  gap: 6px;
-  color: var(--eyes-muted);
-  font-size: 12px;
-}
-.dsh-eyes-settings .eyes-clear-key input {
-  margin: 0;
-  accent-color: var(--eyes-accent);
-}
-.dsh-eyes-settings .eyes-form-footer {
-  min-height: 36px;
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--eyes-border);
-}
-.dsh-eyes-settings .eyes-button {
-  appearance: none;
-  flex: none;
-  min-height: 34px;
-  padding: 6px 12px;
-  border: 1px solid var(--eyes-border);
-  border-radius: 7px;
-  background: transparent;
-  color: var(--eyes-ink);
-  font: inherit;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.dsh-eyes-settings .eyes-button:hover:not(:disabled) {
-  border-color: var(--eyes-accent);
-  background: color-mix(in srgb, var(--eyes-accent) 11%, var(--eyes-surface));
-}
-.dsh-eyes-settings .eyes-button-primary {
-  border-color: transparent;
-  background: var(--dsw-alias-button-info-fill, #326bce);
-  color: #fff;
-}
-.dsh-eyes-settings .eyes-button-primary:hover:not(:disabled) {
-  border-color: transparent;
-  background: var(--dsw-alias-button-info-hover, #285bb9);
-}
-.dsh-eyes-settings .eyes-button:disabled {
-  opacity: .58;
-  cursor: default;
-}
-.dsh-eyes-settings :where(.eyes-button, .eyes-input, .eyes-clear-key input, .eyes-observation-toggle input):focus-visible {
-  outline: 2px solid var(--dsw-focus-ring-color, var(--eyes-accent));
-  outline-offset: 2px;
-}
-.dsh-eyes-settings .eyes-notice {
-  min-width: 0;
-  margin: 0;
-  color: var(--eyes-muted);
+.dsh-eyes-settings .eyes-toggle input:checked { background: var(--accent) }
+.dsh-eyes-settings .eyes-toggle input:checked::before { margin-left: auto }
+.dsh-eyes-settings .eyes-row p, .dsh-eyes-settings .eyes-notice, .dsh-eyes-settings .eyes-optional {
+  margin-top: 5px;
+  color: var(--subtle);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.dsh-eyes-settings .eyes-notice[data-tone="error"] {
-  color: var(--eyes-error);
+.dsh-eyes-settings .eyes-notice:empty { display: none }
+.dsh-eyes-settings .eyes-notice[data-tone=error] { color: var(--dsw-alias-state-error-primary, light-dark(#b42c38,#ff9c9c)) }
+.dsh-eyes-settings form { border-top: 1px solid var(--line) }
+.dsh-eyes-settings .eyes-button, .dsh-eyes-settings .eyes-input {
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 5px 11px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  color: inherit;
+  background: transparent;
+  font: inherit;
 }
-.dsh-eyes-settings .eyes-notice[data-tone="success"] {
-  color: var(--eyes-success);
-}
-.dsh-eyes-settings .eyes-preview .eyes-notice:not(:empty) {
-  margin-top: 8px;
-}
-
-.dsh-eyes-settings .eyes-mode-options {
+.dsh-eyes-settings .eyes-button { cursor: pointer; flex: none; font-weight: 500 }
+.dsh-eyes-settings .eyes-button[data-main] { background: var(--accent); color: #fff; border-color: transparent }
+.dsh-eyes-settings .eyes-button:hover:enabled { border-color: var(--subtle); filter: brightness(1.08) }
+.dsh-eyes-settings :disabled { opacity: .5; cursor: default }
+.dsh-eyes-settings :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.dsh-eyes-settings .eyes-fields {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 12px;
   min-width: 0;
+  border: none;
   padding: 0;
-  margin: 16px 0 0;
-  border: 0;
+  margin: 0;
 }
-.dsh-eyes-settings .eyes-mode-options legend {
-  margin-bottom: 6px;
-  padding: 0;
-  font-weight: 550;
-}
-.dsh-eyes-settings .eyes-mode-option {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 8px 10px;
-  border: 1px solid var(--eyes-border);
-  border-radius: 7px;
-  background: var(--eyes-input);
-  cursor: pointer;
-}
-.dsh-eyes-settings .eyes-mode-option:hover,
-.dsh-eyes-settings .eyes-mode-option:focus-within {
-  border-color: var(--eyes-accent);
-}
-.dsh-eyes-settings .eyes-mode-option[data-selected="true"] {
-  border-color: color-mix(in srgb, var(--eyes-accent) 65%, var(--eyes-border));
-  background: color-mix(in srgb, var(--eyes-accent) 10%, var(--eyes-input));
-}
-.dsh-eyes-settings .eyes-mode-option input {
-  flex: none;
-  margin: 4px 0 0;
-  accent-color: var(--eyes-accent);
-}
-.dsh-eyes-settings .eyes-mode-option strong,
-.dsh-eyes-settings .eyes-mode-option small {
-  display: block;
-}
-.dsh-eyes-settings .eyes-mode-option small {
-  color: var(--eyes-muted);
-  font-size: 11px;
-}
-.dsh-eyes-settings .eyes-model-details {
-  display: grid;
-  gap: 3px;
-  margin-top: 12px;
-  padding: 9px 11px;
-  border: 1px solid var(--eyes-border);
-  border-radius: 7px;
-  background: var(--eyes-input);
-}
-.dsh-eyes-settings .eyes-model-details .eyes-description {
-  margin-top: 0;
-}
-@container eyes-settings (max-width: 430px) {
-  .dsh-eyes-settings .eyes-preview-main {
-    flex-wrap: wrap;
-  }
-  .dsh-eyes-settings .eyes-fields,
-  .dsh-eyes-settings .eyes-mode-options {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.dsh-eyes-settings .eyes-field { display: grid; gap: 5px; min-width: 0 }
+.dsh-eyes-settings .eyes-field-wide { grid-column: 1/-1 }
+.dsh-eyes-settings .eyes-input { width: 100%; background: var(--field); min-height: 35px }
+.dsh-eyes-settings .eyes-optional { margin-left: 5px }
+.dsh-eyes-settings .eyes-clear-key { display: flex; gap: 6px; align-items: center; grid-column: 1/-1 }
+.dsh-eyes-settings .eyes-footer { justify-content: flex-end; margin-top: 14px }
+@container eyes-settings (max-width: 390px) {
+  .dsh-eyes-settings .eyes-row { flex-wrap: wrap }
+  .dsh-eyes-settings .eyes-fields { grid-template-columns: minmax(0,1fr) }
 }
 `
     const errors = {
@@ -331,7 +111,7 @@ window.__ModuleLoader__.load({
     }
 
     const defaultStatusText = {
-      ready: '已找到 DSH 的官方 API 凭据。单帧会发送到 api.deepseek.com。',
+      ready: '使用 DSH 中的官方凭据，图片发往 api.deepseek.com。',
       'missing-key': '请在 DSH「设置 → 模型」配置 DeepSeek 官方 API 密钥，或使用自定义模型。',
       'custom-route': 'DSH 的 DeepSeek 路线使用自定义服务地址。请选择自定义模型。',
       'route-unavailable': 'DSH 的 DeepSeek 官方路线暂不可用。',
@@ -360,13 +140,14 @@ window.__ModuleLoader__.load({
       const [endpoint, setEndpoint] = useState('')
       const [model, setModel] = useState('')
       const [key, setKey] = useState('')
+      const [editing, setEditing] = useState(false)
       const [clearKey, setClearKey] = useState(false)
 
       function receive(value) {
         setSettings(value)
         setMode(value.mode ?? (value.endpoint && value.model ? 'custom' : 'default'))
-        setEndpoint(value.endpoint)
-        setModel(value.model)
+        setEndpoint(value.endpoint ?? '')
+        setModel(value.model ?? '')
         setKey('')
         setClearKey(false)
       }
@@ -392,11 +173,6 @@ window.__ModuleLoader__.load({
         try {
           const result = await request('/observation', { body })
           setObservation(result)
-          if (body.requestIntervalMs !== undefined) {
-            setNotice({ section: 'preview', tone: 'success', text: '模型请求间隔已保存。' })
-          } else if (body.compareFrames !== undefined) {
-            setNotice({ section: 'preview', tone: 'success', text: '画面对比设置已保存。' })
-          }
         } catch (error) {
           setNotice({ section: 'preview', tone: 'error', text: error.message })
         } finally {
@@ -409,7 +185,6 @@ window.__ModuleLoader__.load({
         setNotice(null)
         try {
           await request('/preview', { method: 'POST' })
-          setNotice({ section: 'preview', tone: 'success', text: '本机预览窗口已打开。' })
         } catch (error) {
           setNotice({ section: 'preview', tone: 'error', text: error.message })
         } finally {
@@ -419,15 +194,16 @@ window.__ModuleLoader__.load({
 
       async function save(event) {
         event.preventDefault()
+        if (!editing || !changed || pending) return
         setPending('save')
         setNotice(null)
         try {
           const body = mode === 'default'
             ? { mode }
-            : { mode, endpoint, model, apiKey: key, clearKey }
+            : { mode, endpoint, model, apiKey: key, clearKey: sameEndpoint && clearKey }
           const result = await request('/vision', { body })
           receive(result.settings)
-          setNotice({ section: 'model', tone: 'success', text: '视觉模型已保存。' })
+          setEditing(false)
         } catch (error) {
           setNotice({ section: 'model', tone: 'error', text: error.message })
         } finally {
@@ -437,143 +213,98 @@ window.__ModuleLoader__.load({
 
       const enabled = observation?.enabled === true
       const savedMode = settings?.mode
-      const configured = savedMode === 'custom'
-        ? Boolean(settings.endpoint && settings.model)
-        : settings?.defaultModel?.status === 'ready'
-      const modelStatus = savedMode === 'custom' ? '当前 · 自定义模型'
-        : savedMode === 'default' ? '当前 · 默认 DeepSeek'
-          : notice?.section === 'model' && notice.tone === 'error' ? '读取失败' : '读取中'
+      const sameEndpoint = endpoint.trim() === settings?.endpoint
+      const current = savedMode === 'custom' ? settings : settings?.defaultModel
+      const active = current?.model && URL.canParse(current.endpoint)
+      const summary = !settings ? (notice?.section === 'model' ? '设置不可用' : '正在读取…')
+        : active && (savedMode === 'custom' || current.status === 'ready')
+          ? current.model + ' · ' + new URL(current.endpoint).host
+          : defaultStatusText[current?.status] || '请先配置支持图片的模型。'
+      const changed = mode !== savedMode || (mode === 'custom' &&
+        (!sameEndpoint || model.trim() !== settings?.model || key.trim() || clearKey))
 
       function feedback(section) {
         const current = notice?.section === section ? notice : null
-        let message = current?.text
-        if (section === 'preview' && !current) message = observationError
-        if (section === 'model' && !message && savedMode && savedMode !== mode) {
-          message = '保存后切换模型来源。'
-        }
-        const tone = current?.tone || (section === 'preview' && observationError ? 'error' : undefined)
-        return h('p', { className: 'eyes-notice', role: 'status', 'data-tone': tone }, message)
+        const message = current?.text || (section === 'preview' ? observationError : '')
+        return message && h('p', { className: 'eyes-notice', role: 'alert', 'data-tone': 'error' }, message)
       }
 
-      function modeOption(value, title, detail) {
-        return h('label', { className: 'eyes-mode-option', 'data-selected': mode === value },
-          h('input', {
-            type: 'radio',
-            name: 'dsh-eyes-vision-mode',
-            value,
-            checked: mode === value,
-            onChange: () => {
-              setMode(value)
-              setNotice(null)
-            },
-          }),
-          h('span', null, h('strong', null, title), h('small', null, detail)),
-        )
+      function cancel() {
+        receive(settings)
+        setEditing(false)
+        setNotice(null)
       }
-
-      const defaultDetails = h('div', { className: 'eyes-model-details' },
-        h('strong', null, settings?.defaultModel?.model ?? 'deepseek-flash'),
-        h('p', { className: 'eyes-description' },
-          defaultStatusText[settings?.defaultModel?.status] || '正在读取 DSH 的 DeepSeek 配置。'),
-      )
 
       return h('section', { className: 'dsh-eyes-settings', 'aria-label': '桌宠观察' },
         h('style', null, styles),
-        h('section', { className: 'eyes-card eyes-preview', 'aria-labelledby': 'dsh-eyes-preview-title' },
-          h('div', { className: 'eyes-preview-main' },
+        h('div', { className: 'eyes-row' },
+          h('div', null,
+            h('label', { className: 'eyes-toggle' },
+              h('input', {
+                type: 'checkbox', role: 'switch', checked: enabled,
+                disabled: !observation || pending !== null,
+                onChange: (event) => updateObservation({ enabled: event.target.checked }),
+              }),
+              '启用桌宠观察',
+            ),
+            h('p', null, enabled ? '选窗、陪看偏好和快捷键都在观察窗中。' : '开启后可在本机预览，不会自动发图。'),
+            feedback('preview'),
+          ),
+          h('button', {
+            type: 'button', className: 'eyes-button', 'data-main': '',
+            disabled: !enabled || pending !== null, onClick: openPreview,
+          }, pending === 'preview' ? '正在打开…' : '打开观察窗'),
+        ),
+        h('form', { onSubmit: save, 'aria-label': '视觉模型' },
+          h('div', { className: 'eyes-row' },
             h('div', null,
-              h('h2', { className: 'eyes-heading', id: 'dsh-eyes-preview-title' }, '窗口预览'),
-              h('p', { className: 'eyes-description', id: 'dsh-eyes-observation-description' },
-                '开启后可选择要观察的窗口。发起分析时会将所选窗口的画面发送给当前视觉模型。'),
-              h('label', { className: 'eyes-observation-toggle' },
-                h('input', {
-                  type: 'checkbox', role: 'switch', checked: enabled,
-                  disabled: !observation || pending !== null,
-                  onChange: (event) => updateObservation({ enabled: event.target.checked }),
-                  'aria-describedby': 'dsh-eyes-observation-description',
-                }),
-                '启用桌宠观察',
+              h('h2', null, '视觉模型'),
+              h('p', { title: current?.endpoint }, summary),
+            ),
+            !editing && h('button', {
+              type: 'button', className: 'eyes-button', disabled: !settings || pending !== null,
+              onClick: () => { setEditing(true); setNotice(null) },
+            }, '更改'),
+          ),
+          editing && h('fieldset', { className: 'eyes-fields', disabled: pending !== null },
+            h('label', { className: 'eyes-field eyes-field-wide' }, '模型来源',
+              h('select', { className: 'eyes-input', value: mode, onChange: (e) => { setMode(e.target.value); setNotice(null) } },
+                h('option', { value: 'default' }, '使用 DSH 的 DeepSeek'),
+                h('option', { value: 'custom' }, '自定义模型（OpenAI 兼容）'),
               ),
             ),
+            mode === 'default'
+              ? h('p', { className: 'eyes-notice eyes-field-wide' }, defaultStatusText[settings.defaultModel?.status])
+              : h('div', { className: 'eyes-fields eyes-field-wide' },
+                  h('label', { className: 'eyes-field eyes-field-wide' }, '请求地址',
+                    h('input', {
+                      required: true, type: 'url', className: 'eyes-input', value: endpoint,
+                      onChange: (e) => setEndpoint(e.target.value), placeholder: 'https://example.com/v1/chat/completions',
+                    })),
+                  h('label', { className: 'eyes-field' }, '模型名称',
+                    h('input', {
+                      required: true, className: 'eyes-input', value: model,
+                      onChange: (e) => setModel(e.target.value), placeholder: '例如 deepseek-flash',
+                    })),
+                  h('label', { className: 'eyes-field' },
+                    h('span', null, 'API 密钥', h('span', { className: 'eyes-optional' }, '按服务商需要')),
+                    h('input', {
+                      type: 'password', className: 'eyes-input', value: key, autoComplete: 'new-password',
+                      placeholder: sameEndpoint && settings?.hasApiKey ? '留空保留原密钥' : '按服务商要求填写',
+                      onChange: (e) => setKey(e.target.value),
+                    })),
+                  sameEndpoint && settings?.hasApiKey && h('label', { className: 'eyes-clear-key eyes-field-wide' },
+                    h('input', { type: 'checkbox', checked: clearKey, onChange: (e) => setClearKey(e.target.checked) }),
+                    '清除已保存的密钥',
+                  ),
+              ),
+          ),
+          feedback('model'),
+          editing && h('div', { className: 'eyes-footer' },
+            h('button', { type: 'button', className: 'eyes-button', disabled: pending !== null, onClick: cancel }, '取消'),
             h('button', {
-              type: 'button', className: 'eyes-button eyes-button-primary',
-              disabled: !enabled || pending !== null, onClick: openPreview,
-            }, pending === 'preview' ? '正在打开…' : '打开窗口预览'),
-          ),
-          h('div', { className: 'eyes-request-interval' },
-            h('div', null,
-              h('label', { htmlFor: 'dsh-eyes-request-interval' }, '模型请求间隔'),
-              h('p', { className: 'eyes-description', id: 'dsh-eyes-request-interval-description' },
-                '连续观察时，两次模型请求的最短间隔。'),
-            ),
-            h('select', {
-              id: 'dsh-eyes-request-interval',
-              className: 'eyes-input',
-              'aria-describedby': 'dsh-eyes-request-interval-description',
-              disabled: !observation || pending !== null,
-              value: observation?.requestIntervalMs ?? '',
-              onChange: (event) => updateObservation({ requestIntervalMs: Number(event.target.value) }),
-            },
-            (observation?.requestIntervalsMs ?? []).map((interval) => {
-              const duration = interval < 60_000 ? (interval / 1000) + ' 秒' : (interval / 60_000) + ' 分钟'
-              const label = interval === observation.defaultRequestIntervalMs ? duration + '（默认）' : duration
-              return h('option', { key: interval, value: interval }, label)
-            })),
-          ),
-          h('div', null,
-            h('label', { className: 'eyes-observation-toggle' },
-              h('input', {
-                type: 'checkbox', role: 'switch', checked: observation?.compareFrames === true,
-                disabled: !observation || pending !== null,
-                onChange: (event) => updateObservation({ compareFrames: event.target.checked }),
-                'aria-describedby': 'dsh-eyes-compare-description',
-              }),
-              '对比前后画面',
-            ),
-            h('p', { className: 'eyes-description', id: 'dsh-eyes-compare-description' },
-              '开启后，连续观察每次分析会把所选窗口的前后两帧发给当前模型。'),
-          ),
-          feedback('preview'),
-        ),
-        h('form', { className: 'eyes-card', onSubmit: save, 'aria-labelledby': 'dsh-eyes-model-title' },
-          h('div', { className: 'eyes-model-heading' },
-            h('h2', { className: 'eyes-heading', id: 'dsh-eyes-model-title' }, '视觉模型'),
-            h('span', { className: 'eyes-model-status', 'data-tone': configured ? 'success' : undefined }, modelStatus),
-          ),
-          h('fieldset', { className: 'eyes-mode-options', disabled: pending !== null },
-            h('legend', null, '模型来源'),
-            modeOption('default', '使用默认 DeepSeek', '复用 DSH 的 DeepSeek 官方配置'),
-            modeOption('custom', '自定义模型', '填写支持图片的 OpenAI 兼容接口'),
-          ),
-          mode === 'default' ? defaultDetails : h('div', { className: 'eyes-fields' },
-            h('label', { className: 'eyes-field eyes-field-wide' }, '请求地址',
-              h('input', {
-                required: true, type: 'url', className: 'eyes-input', value: endpoint,
-                onChange: (e) => setEndpoint(e.target.value), placeholder: 'https://example.com/v1/chat/completions',
-              })),
-            h('label', { className: 'eyes-field' }, '模型名称',
-              h('input', {
-                required: true, className: 'eyes-input', value: model,
-                onChange: (e) => setModel(e.target.value), placeholder: '例如 deepseek-flash',
-              })),
-            h('label', { className: 'eyes-field' },
-              h('span', null, 'API 密钥', h('span', { className: 'eyes-optional' }, '按服务商需要')),
-              h('input', {
-                type: 'password', className: 'eyes-input', value: key, autoComplete: 'new-password',
-                placeholder: settings?.hasApiKey ? '已保存，留空保留原密钥' : '',
-                onChange: (e) => setKey(e.target.value),
-              })),
-            settings?.hasApiKey && h('label', { className: 'eyes-clear-key eyes-field-wide' },
-              h('input', { type: 'checkbox', checked: clearKey, onChange: (e) => setClearKey(e.target.checked) }),
-              '清除已保存的密钥',
-            ),
-          ),
-          h('div', { className: 'eyes-form-footer' },
-            feedback('model'),
-            h('button', {
-              className: 'eyes-button', type: 'submit',
-              disabled: pending !== null || (mode === 'default' && savedMode === 'default'),
-            }, pending === 'save' ? '正在保存…' : '保存模型设置'),
+              type: 'submit', className: 'eyes-button', 'data-main': '', disabled: pending !== null || !changed,
+            }, pending === 'save' ? '正在保存…' : '保存模型'),
           ),
         ),
       )

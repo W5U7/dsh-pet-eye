@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { createRequire } from 'node:module'
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
+const browser = await chromium.launch({
+  headless: true,
+  executablePath: process.env.CHROMIUM_PATH || undefined,
+})
+try {
+  const page = await browser.newPage({ offline: true, viewport: { width: 780, height: 590 } })
+  const errors = []
+  page.on('pageerror', e => { errors.push(e.message); console.error(e.message) })
+  page.setDefaultTimeout(3500)
+  await page.addInitScript(() => {
+    const sample = document.createElement('canvas')
+    sample.width = 800
+    sample.height = 430
+    const ctx = sample.getContext('2d')
+    const events = {}
+    const mock = window.mock = { calls: 0, sent: [], events, counter: 0, override: null, invalid: false }
+    const config = { requestIntervalMs: 600000, compareFrames: true }
+    window.windowPreview = {
+      shortcuts: async (value = {}) => ({ ok: true, shortcuts: value }),
+      list: async () => ({ ok: true, windows: [
+        { id: 'one', title: '海风来信 · 浏览器' }, { id: 'two', title: '项目开发 · 编辑器' }, { id: 'bad', title: '失效窗口' },
+      ] }),
+      authorize: async id => id === 'bad' ? { ok: false, reason: 'unavailable' } : { ok: true, owner: id },
+      bind: async (id, owner) => ({ ok: true, id, owner, target: { key: id } }),
+      selectionChanged: async key => { mock.key = key; mock.override = null; return { ok: true } },
+      defaults: async value => {
+        if (value) Object.assign(config, value)
+        return window.windowPreview.options(mock.key)
+      },
+      options: async (key, value) => {
+        if (value) {
+          mock.override = value.requestIntervalMs === config.requestIntervalMs && value.compareFrames === config.compareFrames
+            ? null : value
+        }
+        return { ok: true, key, ...config, ...mock.override, followsDefault: !mock.override, defaults: {...config}, intervals: [10000,60000,120000,600000] }
+      },
+      capture: async (id, owner, key, focus) => {
+        mock.calls++
+        ctx.fillStyle = mock.calls % 2 ? '#23334f' : '#406ca8'
+        ctx.fillRect(0,0,800,430)
+        ctx.font = '34px sans-serif'
+        ctx.fillStyle = '#ffffff'
+        ctx.fillText('本机测试画面  ' + mock.calls, 250,200)
+        const png = await (await new Promise(done => sample.toBlob(done))).arrayBuffer()
+        if (mock.delay) await new Promise(done => setTimeout(done, mock.delay))
+        return { ok: true, png, key, scope: { focus, session: mock.session } }
+      },
+      look: async (key, snapshotId) => {
+        const data = await window.captureForPet(key, mock.model, snapshotId)
+        if (!data.ok) return data
+        mock.sent.push(data.jpeg)
+        const record = { mode: 'manual', frameId: data.frameId, at: Date.now() }
+        events.ObservationRecord({ ...record, state: 'sent' })
+        if (mock.pending) await new Promise(resolve => {mock.done = resolve})
+        events.ObservationRecord({ ...record, state: 'reply', text: '回复 ' + mock.sent.length })
+        return { ok:true }
+      },
+      observe: async session => {
+        mock.session = session
+        events.Observation({ session, state:'paused', focus:null })
+        return { ok:true }
+      },
+      pause: async (session, held) => {
+        events.Observation({ session, state:'paused', reason:held?'manual':null, focus:null })
+        return { ok:true }
+      },
+      stopObservation: async () => { mock.session = null; return {ok:true} },
+      manualStop: async () => ({}),
+      reveal: async () => ({}),
+      chooseCloseAction: async () => ({}),
+    }
+    for (const name of ['Observation','Defaults','Shortcut','ObservationRecord','LookStatus','CloseRequest','TargetLost']) {
+      window.windowPreview['on'+name] = handler => {events[name]=handler}
+    }
+  })
+  await page.goto(pathToFileURL(resolve('preview/index.html')).href)
+  const screenshot = async name => {
+    assert.equal(await page.evaluate(() => {
+      const inBounds = el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight
+      return [...document.querySelectorAll('body, main, #tools, #actions')].every(inBounds)
+    }), true, 'layout overflow in '+name)
+    if (process.env.EYES_SNAP) await page.screenshot({ path: resolve(process.env.EYES_SNAP, name+'.png') })
+  }
+  const text = id => page.locator('#'+id).innerText()
+  const pick = async id => {
+    await page.click(await page.isVisible('#pick') ? '#pick' : '#target')
+    await page.click('#windows [data-id="'+id+'"]')
+  }
+  const choose = async id => {
+    await pick(id)
+    await page.waitForSelector('#frame:visible')
+  }
+  await page.evaluate(() => {
+    mock.model = { endpoint: 'https://api.deepseek.com/chat/completions', model: 'deepseek-flash' }
+    window.setVisionDestination(mock.model)
+  })
+  await screenshot('empty')
+  await page.click('#options')
+  assert.equal(await page.isVisible('#scopes'),false)
+  assert.equal(await page.inputValue('#interval'),'600000')
+  assert.equal(await page.isChecked('#compare'),true)
+  await page.selectOption('#interval','60000')
+  await page.uncheck('#compare')
+  await page.click('#options-form [type=submit]')
+  await page.click('#pick')
+  await screenshot('picker')
+  await page.fill('#search','未匹配')
+  assert.equal(await page.locator('#windows button').count(),0)
+  await page.fill('#search','海风')
+  await page.press('#search','Enter')
+  await page.waitForSelector('#frame:visible')
+  assert.match(await text('scope'), /1 分钟/)
+  await page.click('#options')
+  await page.click('#global')
+  await page.selectOption('#interval','600000')
+  await page.check('#compare')
+  await page.click('#options-form [type=submit]')
+  assert.match(await text('scope'), /10 分钟/)
+  await page.click('#zoom')
+  assert.equal(await page.getAttribute('#zoom','aria-pressed'),'true')
+  await page.keyboard.press('Escape')
+  assert.equal(await page.getAttribute('#zoom','aria-pressed'),'false')
+  assert.deepEqual(await page.evaluate(()=>[mock.calls, mock.sent.length]),[1,0])
+  await page.mouse.move(0,0)
+  await page.click('#frame')
+  await screenshot('selected')
+  await page.click('#look')
+  await page.waitForFunction(()=>document.getElementById('recent-reply-text').textContent==='回复 1')
+  assert.equal(await page.evaluate(()=>mock.sent[0] === document.getElementById('frame').src && mock.calls===1),true)
+  await page.click('#preview')
+  await page.waitForFunction(()=>!document.querySelector('#look').disabled)
+  await page.evaluate(()=>{ mock.pending = true })
+  await page.click('#look')
+  await page.waitForFunction(()=>mock.sent.length===2)
+  assert.match(await text('recent-reply-text'),/正在分析/)
+  assert.equal(await page.evaluate(()=>mock.sent[1] !== mock.sent[0] && mock.calls===2),true)
+  await page.evaluate(()=>mock.done())
+  await page.click('#show-recent')
+  assert.equal(await page.isDisabled('#look'),true)
+  await page.click('#show-preview')
+  await page.click('#options')
+  await page.selectOption('#interval','120000')
+  await page.check('#compare')
+  assert.equal(await page.locator('#options-dialog [role=switch]').count(),1)
+  assert.doesNotMatch(await text('options-dialog'), /记住|\.exe/)
+  await screenshot('options')
+  await page.click('#options-form [type=submit]')
+  assert.deepEqual(await page.evaluate(()=>mock.override),{ requestIntervalMs:120000, compareFrames:true })
+  await page.click('#observe')
+  assert.equal(await text('state'),'等待切回')
+  await page.evaluate(()=>mock.events.Observation({session:mock.session,state:'active',focus:'a'}))
+  assert.equal(await text('state'),'正在陪看')
+  await page.click('#pause')
+  assert.equal(await text('state'),'手动暂停')
+  assert.equal(await page.evaluate(async()=> (await window.captureForObservation('a',{})).ok),false)
+  await page.setViewportSize({width:530,height:390})
+  await screenshot('small')
+  await page.click('#pause')
+  assert.equal(await text('state'),'自动暂停')
+  await page.evaluate(()=>mock.events.Observation({session:mock.session,state:'active',focus:'b'}))
+  assert.equal(await page.evaluate(async()=>{
+    const first = await window.captureForObservation('b',{sendImage:true,compareFrames:true})
+    const pair = await window.captureForObservation('b',{sendImage:true,compareFrames:true})
+    mock.events.ObservationRecord({ frameId:pair.frameId,state:'sent',mode:'continuous',at:Date.now() })
+    return !first.jpeg && !!pair.beforeJpeg && pair.jpeg !== pair.beforeJpeg
+  }),true)
+  await page.click('#show-recent')
+  await page.click('#compare-view')
+  assert.match(await text('frame-size'),/变化前/)
+  await screenshot('comparison')
+  await page.click('#stop')
+  assert.equal(await page.isVisible('#reply'), false)
+  await pick('bad')
+  await page.waitForSelector('#retry')
+  assert.equal(await page.isDisabled('#look'),true)
+  await page.setViewportSize({width:780,height:590})
+  await page.emulateMedia({colorScheme:'dark'})
+  await choose('two')
+  await page.click('#observe')
+  await choose('one')
+  assert.equal(await page.evaluate(()=>mock.session),null)
+  assert.match(await text('scope'),/10 分钟/)
+  await screenshot('dark')
+  await page.click('#options')
+  await page.selectOption('#interval','120000')
+  await page.click('#options-form [type=submit]')
+  await page.click('#options')
+  await page.click('#global')
+  await page.selectOption('#interval','60000')
+  await page.click('#options-form [type=submit]')
+  assert.match(await text('scope'),/2 分钟/)
+  await page.click('#options')
+  await page.click('#defaults')
+  assert.equal(await page.inputValue('#interval'),'60000')
+  await page.click('#options-form [type=submit]')
+  assert.match(await text('scope'),/1 分钟/)
+  await page.click('#keys')
+  await page.locator('#key-fields input').first().press('Control+Shift+Y')
+  assert.equal(await page.locator('#key-fields input').first().inputValue(),'Ctrl+Shift+Y')
+  await screenshot('keys')
+  await page.click('#keys-form [type=submit]')
+  await page.evaluate(()=>{ mock.delay=300 })
+  await pick('two')
+  await page.waitForTimeout(60)
+  await page.evaluate(()=>{ mock.delay=0 })
+  await choose('one')
+  await page.waitForTimeout(350)
+  assert.equal(await page.evaluate(()=>mock.key),'one')
+  await page.evaluate(()=>mock.events.TargetLost(mock.key))
+  assert.equal(await page.isDisabled('#look'),true)
+  assert.equal(await page.isVisible('#frame'),false)
+  await choose('one')
+  await page.click('#target')
+  await page.click('#unbind')
+  assert.equal(await page.isVisible('#pick'),true)
+  assert.equal(await page.evaluate(()=>mock.key),null)
+  assert.deepEqual(errors,[])
+  console.log('Browser interaction checks passed')
+} finally {
+  await browser.close()
+}

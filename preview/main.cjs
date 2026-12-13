@@ -4,7 +4,8 @@ const { randomUUID } = require('node:crypto')
 const { createInterface } = require('node:readline')
 const { createConnection } = require('node:net')
 const { promisify } = require('node:util')
-const { app, BrowserWindow, Menu, Tray, desktopCapturer, ipcMain, nativeTheme, session } = require('electron')
+const { app, BrowserWindow, Menu, Tray, desktopCapturer, globalShortcut, ipcMain, nativeTheme, session } = require('electron')
+const { createShortcuts } = require('./shortcuts.cjs')
 
 const execFileAsync = promisify(execFile)
 const stateExecutable = join(__dirname, '..', 'native', 'bin', 'window-state.exe')
@@ -25,6 +26,12 @@ let pendingBinding = null
 let controlSocket = null
 let quitting = false
 let closePromptOpen = false
+const pendingRequests = new Map()
+const shortcuts = createShortcuts(globalShortcut, (action) => {
+  if (quitting || !previewWindow || previewWindow.isDestroyed()) return
+  if (action === 'show') showPreview()
+  else previewWindow.webContents.send('eyes:shortcut', action)
+})
 
 async function windowSources() {
   const sources = await desktopCapturer.getSources({
@@ -74,7 +81,23 @@ function publishControl(message) {
   if (controlSocket && !controlSocket.destroyed) controlSocket.write(JSON.stringify(message) + '\n')
 }
 
+function requestHost(action, payload) {
+  if (quitting || !controlSocket || controlSocket.destroyed) return Promise.resolve(failure('unavailable'))
+  return new Promise((resolve) => {
+    const requestId = randomUUID()
+    const timer = setTimeout(() => finish(failure('timeout')), action === 'look' ? 45_000 : 8000)
+    function finish(result) {
+      pendingRequests.delete(requestId)
+      clearTimeout(timer)
+      resolve(result)
+    }
+    pendingRequests.set(requestId, finish)
+    publishControl({ event: 'preview-request', requestId, action, payload })
+  })
+}
+
 function publishObservation(current, state, reason) {
+  previewTray?.setToolTip(observationLabel())
   const message = { event: 'observation', session: current.session, focus: current.focus, state, reason }
   if (previewWindow && !previewWindow.isDestroyed()) {
     previewWindow.webContents.send('eyes:observation-change', message)
@@ -89,10 +112,15 @@ function stopObservation(current, reason) {
   publishObservation(current, 'stopped', reason)
 }
 
-function syncObservation(binding) {
+function observationLabel() {
+  if (!observation) return '桌宠观察 · 未在陪看'
+  return '桌宠观察 · ' + (observation.held ? '手动暂停' : observation.focus ? '正在陪看' : '等待切回窗口')
+}
+
+function syncObservation(binding, force = false) {
   const current = observation
-  if (current?.binding !== binding) return
-  if (Boolean(current.focus) === binding.foreground) return
+  if (current?.binding !== binding || current.held) return
+  if (!force && Boolean(current.focus) === binding.foreground) return
   current.focus = binding.foreground ? randomUUID() : null
   publishObservation(current, binding.foreground ? 'active' : 'paused')
 }
@@ -225,18 +253,17 @@ async function startObservation(sessionId, id, owner, key) {
     return failure('confirmation-required')
   }
   stopObservation(observation)
-  const current = { session: sessionId, binding, focus: null }
+  const current = { session: sessionId, binding, focus: null, held: false }
   observation = current
-  publishObservation(current, 'paused')
-  syncObservation(binding)
+  syncObservation(binding, true)
   return { ok: true }
 }
 
 function titleBarOptions() {
   return {
     height: 40,
-    color: nativeTheme.shouldUseDarkColors ? '#131c29' : '#f7f9fd',
-    symbolColor: nativeTheme.shouldUseDarkColors ? '#dbe5f5' : '#36455c',
+    color: nativeTheme.shouldUseDarkColors ? '#1b1c1f' : '#fafafa',
+    symbolColor: nativeTheme.shouldUseDarkColors ? '#e0e0e3' : '#393a40',
   }
 }
 
@@ -250,10 +277,12 @@ function minimizePreviewToTray() {
   if (!previewTray) {
     try {
       previewTray = new Tray(previewIcon)
-      previewTray.setToolTip('桌宠观察')
+      previewTray.setToolTip(observationLabel())
       previewTray.on('click', showPreview)
       previewTray.setContextMenu(Menu.buildFromTemplate([
         { label: '打开窗口预览', click: showPreview },
+        { label: '暂停 / 继续陪看', click: () => previewWindow.webContents.send('eyes:shortcut', 'pause') },
+        { label: '停止陪看', click: () => previewWindow.webContents.send('eyes:shortcut', 'stop') },
         { type: 'separator' },
         { label: '关闭并停止观察', click: () => app.quit() },
       ]))
@@ -320,9 +349,36 @@ const ready = app.whenReady().then(() => {
   })
   registerIpc('eyes:selection-change', (key) => {
     if (key !== null && (!key || targetBinding?.key !== key)) return failure('confirmation-required')
+    if (key === null) {
+      observationAttempt = null
+      cancelBinding()
+      stopObservation(observation)
+      const previous = targetBinding
+      targetBinding = null
+      previous?.watcher.kill()
+    }
     publishControl({ event: 'target-selection', key })
     return { ok: true }
   })
+  registerIpc('eyes:defaults', (options) =>
+    requestHost(options ? 'save-defaults' : 'defaults', options))
+  registerIpc('eyes:options', (key, options) => {
+    if (!key || key !== targetBinding?.key) return failure('confirmation-required')
+    return requestHost(options ? 'save-options' : 'options', { key, options })
+  })
+  registerIpc('eyes:look', (key, snapshotId) => {
+    if (!key || key !== targetBinding?.key) return failure('confirmation-required')
+    return requestHost('look', { key, snapshotId })
+  })
+  registerIpc('eyes:shortcuts', async (next) => {
+    if (controlSocket?.connecting) await connected
+    if (next) return shortcuts.apply(next, (values) => requestHost('save-shortcuts', values))
+    const result = await requestHost('shortcuts')
+    if (!result.ok) return result
+    const applied = await shortcuts.apply(result.shortcuts)
+    return { ...applied, shortcuts: result.shortcuts }
+  })
+  registerIpc('eyes:reveal', () => showPreview())
   registerIpc('eyes:manual-stop', () => {
     publishControl({ event: 'manual-stop' })
     return { ok: true }
@@ -337,6 +393,15 @@ const ready = app.whenReady().then(() => {
   })
 
   registerIpc('eyes:observe', startObservation)
+  registerIpc('eyes:pause', (sessionId, held) => {
+    const current = observation
+    if (!current || current.session !== sessionId || typeof held !== 'boolean') return failure('unavailable')
+    current.held = held
+    current.focus = null
+    if (held) publishObservation(current, 'paused', 'manual')
+    else syncObservation(current.binding, true)
+    return { ok: true }
+  })
   registerIpc('eyes:stop-observation', (sessionId, reason) => {
     if (observationAttempt?.sessionId === sessionId) observationAttempt = null
     if (observation?.session === sessionId) stopObservation(observation, reason === 'closed' ? reason : undefined)
@@ -380,7 +445,7 @@ const ready = app.whenReady().then(() => {
     icon: previewIcon,
     titleBarStyle: 'hidden',
     titleBarOverlay: titleBarOptions(),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#101722' : '#f3f6fb',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1c1f' : '#fafafa',
     width: 780,
     height: 590,
     minWidth: 530,
@@ -408,13 +473,27 @@ const ready = app.whenReady().then(() => {
 
 app.on('window-all-closed', () => app.quit())
 
-function showPreview() {
-  if (quitting || !previewWindow || previewWindow.isDestroyed()) return
-  if (previewTray) previewWindow.setSkipTaskbar(false)
-  if (previewWindow.isMinimized()) previewWindow.restore()
-  previewWindow.show()
-  previewWindow.focus()
+async function showPreview() {
+  const win = previewWindow
+  const tray = previewTray
+  if (quitting || !win || win.isDestroyed()) return failure('unavailable')
+  if (tray) win.setSkipTaskbar(false)
+  if (win.isMinimized()) win.restore()
+  win.show()
+
+  // A startup show can be ignored on Windows. Retry once after the native event loop runs.
+  if (!win.isVisible()) {
+    await new Promise(resolve => setImmediate(resolve))
+    if (quitting || win.isDestroyed() || previewTray !== tray) return failure('unavailable')
+    if (!win.isVisible() && !win.isMinimized()) win.show()
+  }
+  if (!win.isVisible() || win.isMinimized()) {
+    if (tray) win.setSkipTaskbar(true)
+    return failure('unavailable')
+  }
+  win.focus()
   destroyPreviewTray()
+  return { ok: true }
 }
 
 async function handleControl(command, peer) {
@@ -425,17 +504,21 @@ async function handleControl(command, peer) {
   switch (command.type) {
     case 'configure':
       await contents.executeJavaScript('window.setVisionDestination(' + JSON.stringify(command.destination) + ')')
-      if (command.reveal) showPreview()
-      return { ok: true }
-    case 'choose-target':
+      return command.reveal ? showPreview() : { ok: true }
+    case 'choose-target': {
       await contents.executeJavaScript('window.setVisionDestination(' + JSON.stringify(command.destination) + ')')
-      showPreview()
+      const result = await showPreview()
+      if (!result.ok) return result
       await contents.executeJavaScript('window.openTargetPicker()')
       return { ok: true }
+    }
     case 'capture':
       return contents.executeJavaScript(
-        'window.captureForPet(' + JSON.stringify(command.key) + ',' + JSON.stringify(command.destination) + ')',
+        'window.captureForPet(...' + JSON.stringify([command.key, command.destination, command.snapshotId]) + ')',
       )
+    case 'defaults':
+      contents.send('eyes:defaults', command.options)
+      return { ok: true }
     case 'observe-control':
       if (command.action === 'stop') {
         observationAttempt = null
@@ -463,17 +546,23 @@ async function handleControl(command, peer) {
       return { ok: true }
     case 'notify':
       contents.send('eyes:look-status', String(command.message ?? '').slice(0, 180))
-      if (command.reveal) showPreview()
-      return { ok: true }
+      return command.reveal ? showPreview() : { ok: true }
     default:
       return failure('unavailable')
   }
 }
 
+let connected
 if (address && token) {
   const channel = createConnection(address)
   controlSocket = channel
-  channel.once('connect', () => channel.write(JSON.stringify({ token }) + '\n'))
+  connected = new Promise((resolve) => {
+    channel.once('connect', () => {
+      channel.write(JSON.stringify({ token }) + '\n')
+      resolve()
+    })
+    channel.once('close', resolve)
+  })
   channel.on('error', () => app.quit())
   channel.on('close', () => app.quit())
   const control = createInterface({ input: channel, crlfDelay: Infinity })
@@ -485,6 +574,10 @@ if (address && token) {
     } catch {
       return
     }
+    if (typeof command?.replyTo === 'string') {
+      pendingRequests.get(command.replyTo)?.(command.result ?? failure('unavailable'))
+      return
+    }
     if (typeof command?.id !== 'string') return
     const reply = (result) => {
       if (!channel.destroyed) channel.write(JSON.stringify({ id: command.id, result }) + '\n')
@@ -493,6 +586,8 @@ if (address && token) {
   })
   app.once('before-quit', () => {
     quitting = true
+    globalShortcut.unregisterAll()
+    for (const finish of pendingRequests.values()) finish(failure('unavailable'))
     captureAbort.abort()
     channel.destroy()
     destroyPreviewTray()
