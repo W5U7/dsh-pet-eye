@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('windowPreview', {
   cancelBinding: () => ipcRenderer.invoke('eyes:cancel-binding'),
   selectionChanged: (key) => ipcRenderer.invoke('eyes:selection-change', key),
   manualStop: () => ipcRenderer.invoke('eyes:manual-stop'),
+  personas: (change) => ipcRenderer.invoke('eyes:personas', change),
   defaults: (options) => ipcRenderer.invoke('eyes:defaults', options),
   options: (key, options) => ipcRenderer.invoke('eyes:options', key, options),
   look: (key, snapshotId) => ipcRenderer.invoke('eyes:look', key, snapshotId),

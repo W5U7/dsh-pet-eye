@@ -23,6 +23,16 @@ if (process.versions.electron) {
   })
   process.on('message', async action => {
     const [win] = BrowserWindow.getAllWindows()
+    if (action === 'persona') {
+      const result = await win.webContents.executeJavaScript(`(async () => {
+        const data = await window.windowPreview.personas()
+        const changed = await window.windowPreview.personas({ action: 'select', id: 'lazy' })
+        const read = await window.windowPreview.personas()
+        return [data.activeId, changed.ok, read.activeId]
+      })()`)
+      process.send(result)
+      return
+    }
     if (action === 'minimize') win.minimize()
     if (action === 'tray') {
       win.close()
@@ -58,8 +68,17 @@ async function run() {
   const { syncBuiltinESMExports } = require('node:module')
   syncBuiltinESMExports()
   const { createPreviewLauncher } = await import('../src/preview-launcher.js')
+  const { managePersonas } = await import('../src/personas.js')
+  let persona
+  const credentials = {
+    readRecord: async () => persona,
+    modifyRecord: async (_, apply) => { persona = apply(persona) },
+  }
   const preview = createPreviewLauncher({
-    onRequest: async action => action === 'shortcuts' ? { ok: true, shortcuts: {} } : { ok: false },
+    onRequest: async (action, data) => {
+      if (action === 'personas') return managePersonas(credentials, data)
+      return action === 'shortcuts' ? { ok: true, shortcuts: {} } : { ok: false }
+    },
   })
   async function inspect(action = 'status') {
     const response = once(child, 'message', { signal: AbortSignal.timeout(3000) })
@@ -75,6 +94,7 @@ async function run() {
   }
   try {
     await open(1)
+    assert.deepEqual(await inspect('persona'), ['original', true, 'lazy'])
     for (const action of ['minimize', 'tray']) {
       await inspect(action)
       for (let i = 0; i < 40 && (await inspect()).visible; i++) await delay(25)
@@ -86,7 +106,7 @@ async function run() {
     await inspect('drop-all')
     assert.equal((await preview.configure(null, true)).ok, false)
     assert.equal((await inspect()).attempts, 2)
-    console.log('One-click launch, minimize, tray, retry and failed reveal checks passed')
+    console.log('Persona IPC, one-click launch, minimize, tray, retry and failed reveal checks passed')
   } finally {
     cp.spawn = spawn
     syncBuiltinESMExports()

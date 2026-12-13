@@ -1,3 +1,4 @@
+import { managePersonas } from '../src/personas.js'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -12,6 +13,12 @@ try {
   const errors = []
   page.on('pageerror', e => { errors.push(e.message); console.error(e.message) })
   page.setDefaultTimeout(3500)
+  let personaRecord
+  const credentials = {
+    readRecord: async () => personaRecord,
+    modifyRecord: async (_, apply) => { personaRecord = apply(personaRecord) },
+  }
+  await page.exposeFunction('managePersonas', change => managePersonas(credentials, change))
   await page.addInitScript(() => {
     const sample = document.createElement('canvas')
     sample.width = 800
@@ -21,6 +28,7 @@ try {
     const mock = window.mock = { calls: 0, sent: [], events, counter: 0, override: null, invalid: false }
     const config = { requestIntervalMs: 600000, compareFrames: true }
     window.windowPreview = {
+      personas: change => window.managePersonas(change),
       shortcuts: async (value = {}) => ({ ok: true, shortcuts: value }),
       list: async () => ({ ok: true, windows: [
         { id: 'one', title: '海风来信 · 浏览器' }, { id: 'two', title: '项目开发 · 编辑器' }, { id: 'bad', title: '失效窗口' },
@@ -88,7 +96,7 @@ try {
   const screenshot = async name => {
     assert.equal(await page.evaluate(() => {
       const inBounds = el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight
-      return [...document.querySelectorAll('body, main, #tools, #actions')].every(inBounds)
+      return [...document.querySelectorAll('body, main, #tools, #actions, #persona-dialog[open], #persona-form footer')].every(inBounds)
     }), true, 'layout overflow in '+name)
     if (process.env.EYES_SNAP) await page.screenshot({ path: resolve(process.env.EYES_SNAP, name+'.png') })
   }
@@ -106,6 +114,72 @@ try {
     window.setVisionDestination(mock.model)
   })
   await screenshot('empty')
+  await page.click('#personas')
+  await page.waitForSelector('#persona-heading:visible')
+  assert.equal(await text('persona-heading'), '乖巧')
+  assert.deepEqual(await page.locator('#persona-list button').allTextContents(), ['乖巧', '傲娇', '黏人', '慵懒', '调皮'])
+  assert.match(await text('persona-description'), /Q版蓝发小女仆/)
+  assert.match(await text('persona-example-label'), /美食视频/)
+  await screenshot('persona')
+  await page.click('#persona-list [data-id=tsundere]')
+  assert.equal(await text('persona-heading'), '傲娇')
+  await page.emulateMedia({colorScheme:'dark'})
+  await screenshot('persona-tsundere')
+  await page.click('#persona-list [data-id=witty]')
+  assert.equal(personaRecord, undefined)
+  await page.click('#persona-edit')
+  assert.equal(await page.inputValue('#persona-name'), '调皮 副本')
+  await page.keyboard.press('Escape')
+  await page.click('#persona-new')
+  await page.fill('#persona-name', '黏人')
+  await page.fill('#persona-address', '同桌')
+  await page.fill('#persona-style', '住在键盘角落的小猫。遇到好消息时，喜欢用猫的视角夸我两句。')
+  await page.selectOption('#persona-limit', '32')
+  await page.fill('#persona-example', '同桌，这个绿灯能分我一盏吗？')
+  await page.click('#persona-form [type=submit]')
+  await page.waitForSelector('#persona-error:visible')
+  assert.equal(personaRecord, undefined)
+  await page.fill('#persona-name', '小满')
+  await page.click('#persona-form [type=submit]')
+  await page.waitForSelector('#persona-dialog', { state: 'hidden' })
+  assert.equal(await text('persona-current'), '小满')
+  assert.equal(personaRecord.payload.custom[0].limit, 32)
+  await page.click('#personas')
+  await page.click('#persona-edit')
+  await page.emulateMedia({colorScheme:'dark'})
+  await screenshot('persona-edit')
+  await page.fill('#persona-style', '看到进展就轻轻喵一声。')
+  await page.click('#persona-form [type=submit]')
+  await page.waitForSelector('#persona-dialog', { state: 'hidden' })
+  assert.equal(personaRecord.payload.custom.length, 1)
+  await page.click('#personas')
+  await page.waitForSelector('#persona-heading:visible')
+  assert.equal(await text('persona-description'), '看到进展就轻轻喵一声。')
+  assert.equal(await text('persona-example-label'), '口吻示例')
+  await screenshot('persona-custom')
+  await page.setViewportSize({width:530,height:390})
+  await page.click('#persona-list [data-id=original]')
+  await screenshot('persona-small')
+  assert.ok(await page.locator('#persona-list').evaluate(el => el.scrollHeight <= el.clientHeight))
+  await page.click('#persona-use')
+  await page.waitForSelector('#persona-dialog', { state: 'hidden' })
+  assert.equal(personaRecord.payload.activeId, 'original')
+  await page.click('#personas')
+  await page.click('#persona-list button:last-child')
+  await page.click('#persona-edit')
+  await screenshot('persona-edit-small')
+  await page.click('#persona-cancel')
+  await page.click('#persona-delete')
+  await page.click('#persona-keep')
+  assert.equal(personaRecord.payload.custom.length, 1)
+  await page.click('#persona-delete')
+  await page.click('#persona-remove')
+  await page.waitForSelector('#persona-delete', { state: 'hidden' })
+  assert.equal(personaRecord.payload.custom.length, 0)
+  await page.click('#persona-close')
+  assert.equal(await page.evaluate(() => !mock.calls && !mock.sent.length), true)
+  await page.setViewportSize({width:780,height:590})
+  await page.emulateMedia({colorScheme:'light'})
   await page.click('#options')
   assert.equal(await page.isVisible('#scopes'),false)
   assert.equal(await page.inputValue('#interval'),'600000')

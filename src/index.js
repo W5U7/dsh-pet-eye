@@ -4,6 +4,7 @@ import { createPreviewLauncher } from './preview-launcher.js'
 import { createLook } from './look.js'
 import { createObserver, defaultRequestIntervalMs } from './observe.js'
 import { createControlSettings, requestIntervalsMs, validOptions } from './control-settings.js'
+import { managePersonas } from './personas.js'
 import shortcuts from '../preview/shortcuts.cjs'
 import { describeVision, resolveVision, saveVision, visionDestination } from './vision.js'
 
@@ -143,6 +144,7 @@ export function apply(ctx, config = {}) {
     },
     async onRequest(action, data) {
       if (!stopMenu || disposed) return { ok: false }
+      if (action === 'personas') return managePersonas(credentials, data)
       if (action === 'defaults') return controls.describe()
       if (action === 'save-defaults') {
         if (!validOptions(data)) return { ok: false }

@@ -424,6 +424,7 @@ const ready = app.whenReady().then(() => {
     publishControl({ event: 'target-selection', key })
     return { ok: true }
   })
+  registerIpc('eyes:personas', (change) => requestHost('personas', change))
   registerIpc('eyes:defaults', (options) =>
     requestHost(options ? 'save-defaults' : 'defaults', options))
   registerIpc('eyes:options', (key, options) => {

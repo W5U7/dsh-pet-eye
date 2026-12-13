@@ -24,7 +24,7 @@ body { user-select: none; height: 100vh; display: flex; flex-direction: column; 
 h1 { font-size: 13px; font-weight: 600 }
 h2 { font-size: 17px; font-weight: 600 }
 svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round }
-button, input, select {
+button, input, select, textarea {
   font: inherit;
   color: inherit;
   background: var(--panel);
@@ -62,7 +62,15 @@ button:disabled, input:disabled { cursor: default; opacity: .48 }
 }
 .titlebar button { gap: 6px }
 .titlebar svg { width: 16px }
-#keys { margin-left: auto }
+#personas { margin-left: auto; gap: 5px }
+#persona-current { max-width: 86px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+#persona-current:not(:empty)::before { content: "· "; color: var(--sub) }
+@media (max-width: 680px) {
+  #persona-current { display: none }
+}
+@media (max-width: 610px) {
+  .titlebar button svg { display: none }
+}
 #state { color: var(--sub); font-size: 12px; margin-left: 7px; display: flex; align-items: center; gap: 6px }
 #state:empty { display: none }
 #state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--sub) }
@@ -242,4 +250,89 @@ input[role=switch]:checked::before { margin-left: auto; background: var(--on-acc
   dialog { padding: 14px 18px }
   dialog .field { margin-top: 7px }
   dialog footer { margin-top: 12px; padding-top: 10px }
+}
+
+/* Persona library */
+#persona-dialog { width: min(642px,94vw); padding: 0; overflow: hidden }
+#persona-dialog[open] { display: flex; flex-direction: column }
+#persona-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px 12px 22px;
+  border-bottom: 1px solid var(--line);
+}
+#persona-dialog h2 { font-size: 16px; margin: 0 }
+#persona-close { width: 30px; padding: 0 }
+#persona-library, #persona-form { height: 390px; min-height: 0; display: flex }
+#persona-library { height: 366px }
+#persona-library:not(:has(#persona-list p:nth-of-type(2))) { height: 308px }
+#persona-library aside {
+  flex: 0 0 28%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px 12px;
+  background: var(--chrome);
+  border-right: 1px solid var(--line);
+}
+#persona-list { flex: 1; min-height: 0; overflow: auto }
+#persona-list p { padding: 10px 12px 5px }
+#persona-list p:not(:first-child) { margin-top: 9px; border-top: 1px solid var(--line) }
+#persona-list button, #persona-new {
+  width: 100%;
+  height: 35px;
+  text-align: left;
+  padding-inline: 12px 25px;
+  font-size: 13px;
+  color: var(--ink);
+  margin: 1px 0;
+  outline-offset: -2px;
+}
+#persona-list button { display: block; position: relative; overflow: hidden; text-overflow: ellipsis }
+#persona-list button[aria-pressed=true] { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); font-weight: 600 }
+#persona-list button[aria-current]::after { content: "✓"; position: absolute; right: 10px; color: var(--accent) }
+#persona-new { margin-top: 8px; color: var(--accent); justify-content: flex-start; gap: 5px; padding-left: 9px }
+#persona-library section, #persona-form { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto }
+#persona-details, #persona-fields { flex: 1; padding: 21px 24px 16px; overflow: auto; scrollbar-width: thin; overflow-wrap: anywhere }
+.persona-row { display: flex; align-items: center; gap: 14px }
+#persona-heading { font-size: 19px; line-height: 1.45; font-weight: 600; margin: 0; flex: 1 }
+#persona-length, #persona-fields label span { font-size: 12px; color: var(--sub); font-weight: 400 }
+#persona-sample { margin: 16px 0; background: var(--chrome); border-radius: 10px; padding: 12px 14px }
+#persona-quote { font-size: 14px; margin: 1px 0 0; white-space: pre-wrap }
+#persona-description { font-size: 13px; line-height: 1.75; color: var(--ink); white-space: pre-wrap }
+#persona-address-info { margin-top: 12px }
+#persona-dialog footer { flex: none; margin: 0; padding: 12px 22px; border-top: 1px solid var(--line) }
+#persona-remove, #persona-delete { color: light-dark(#b62d29, #ff9993) }
+#persona-confirm p, #persona-form footer p { margin-right: auto; text-align: left }
+#persona-error { flex: none; padding: 0 16px 12px; margin: 0; text-align: right }
+#persona-fields { display: flex; flex-direction: column; gap: 13px; padding-top: 16px }
+#persona-fields label { min-width: 0; font-weight: 500 }
+#persona-fields .persona-row label { flex: 1 }
+#persona-fields .persona-row label:last-child { flex: 0 0 116px }
+#persona-fields :is(input, textarea, select) {
+  display: block;
+  width: 100%;
+  background: var(--chrome);
+  margin-top: 5px;
+  font-weight: 400;
+}
+#persona-fields textarea { resize: none; height: 134px; line-height: 1.65; padding-block: 7px }
+#persona-fields label > span { margin-left: 4px }
+#persona-counter { float: right }
+@media (max-height: 505px), (max-width: 610px) {
+  #persona-dialog header { padding: 7px 10px 7px 16px }
+  #persona-dialog footer { padding: 9px 14px }
+  #persona-dialog footer button { padding-inline: 10px }
+  #persona-details, #persona-fields { padding: 13px 16px }
+  #persona-sample { padding: 9px 12px; margin: 12px 0 }
+  #persona-fields { gap: 7px; padding-block: 8px }
+  #persona-fields textarea { height: 72px }
+  #persona-fields :is(input, textarea, select) { margin-top: 3px }
+  #persona-fields :is(input, select) { height: 30px }
+  #persona-form footer { padding-block: 7px }
+  #persona-list button { height: 28px }
+  #persona-list p { padding-block: 4px 3px }
+  #persona-list p:not(:first-child) { margin-top: 2px }
+  #persona-library aside { padding: 4px 7px 7px }
 }

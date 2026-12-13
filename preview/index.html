@@ -10,12 +10,16 @@
   <script src="shortcuts.js" defer></script>
   <script src="renderer.js" defer></script>
   <script src="controls.js" defer></script>
+  <script src="personas.js" defer></script>
 </head>
 <body>
   <header class="titlebar">
     <img src="assets/whale-glasses.png" width="23" height="23" alt="">
     <h1>桌宠观察</h1>
     <span id="state" role="status"></span>
+    <button id="personas" type="button" class="quiet" aria-haspopup="dialog" aria-label="桌宠人格">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 10v1m7-1v1m-6.5 3a4 4 0 0 0 6 0"/></svg>人格<span id="persona-current"></span>
+    </button>
     <button id="keys" type="button" class="quiet"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.5M10 9h.5M14 9h.5M18 9h.5M6 12h.5M10 12h.5M14 12h.5M18 12h.5M9 15h6"/></svg>快捷键</button>
     <button id="options" type="button" class="quiet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h9m4 0h5"/><circle cx="10" cy="7" r="2"/><circle cx="14" cy="17" r="2"/></svg>陪看偏好</button>
   </header>
@@ -119,6 +123,58 @@
         <button class="primary" type="submit">应用</button>
       </footer>
     </form>
+  </dialog>
+
+  <dialog id="persona-dialog" aria-labelledby="persona-title">
+    <header>
+      <h2 id="persona-title">桌宠人格</h2>
+      <button type="button" class="quiet" id="persona-close" aria-label="关闭人格设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+    </header>
+    <div id="persona-library">
+      <aside>
+        <div id="persona-list" role="group" aria-label="选择人格"></div>
+        <button type="button" id="persona-new" class="quiet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>新建人格</button>
+      </aside>
+      <section aria-labelledby="persona-heading">
+        <div id="persona-details">
+          <div class="persona-row"><h3 id="persona-heading"></h3><span id="persona-length"></span></div>
+          <div id="persona-sample">
+            <div><p id="persona-example-label">口吻示例</p><blockquote id="persona-quote"></blockquote></div>
+          </div>
+          <p id="persona-description"></p>
+          <p id="persona-address-info"></p>
+        </div>
+        <footer id="persona-actions">
+          <button type="button" class="quiet" id="persona-delete">删除</button>
+          <button type="button" id="persona-edit">编辑</button>
+          <button type="button" id="persona-use" class="primary">启用人格</button>
+        </footer>
+        <footer id="persona-confirm" hidden>
+          <p id="persona-confirm-text" role="alert"></p>
+          <button type="button" id="persona-keep">取消</button>
+          <button type="button" id="persona-remove">确认删除</button>
+        </footer>
+      </section>
+    </div>
+    <form id="persona-form" hidden>
+      <div id="persona-fields">
+        <div class="persona-row">
+          <label>人格名称<input id="persona-name" required maxlength="24" placeholder="例如 小满" autocomplete="off"></label>
+          <label>怎么称呼你<input id="persona-address" maxlength="20" placeholder="可留空" autocomplete="off"></label>
+          <label>气泡长度<select id="persona-limit"><option value="18">18 字以内</option><option value="32">32 字以内</option><option value="48">48 字以内</option></select></label>
+        </div>
+        <label>人格设定 <span id="persona-counter"></span>
+          <textarea id="persona-style" required maxlength="1200" rows="5" placeholder="写写角色是谁、跟你是什么关系、平时喜欢怎么说话。可以自由设定身份。"></textarea>
+        </label>
+        <label>口吻示例 <span>选填</span><input id="persona-example" maxlength="60" placeholder="写一句这个角色可能会说的话" autocomplete="off"></label>
+      </div>
+      <footer>
+        <p>设定、称呼和示例会随截图发给模型，请勿填写隐私。</p>
+        <button type="button" id="persona-cancel">取消</button>
+        <button type="submit" class="primary">保存并启用</button>
+      </footer>
+    </form>
+    <p class="notice" id="persona-error" role="alert"></p>
   </dialog>
 
   <dialog id="keys-dialog" aria-labelledby="keys-title">
