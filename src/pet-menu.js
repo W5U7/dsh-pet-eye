@@ -25,6 +25,44 @@ export function createPetActions(getOrigin) {
     return response.json()
   }
 
+  // Only the local artwork crosses the bridge. The rest of the pet configuration stays here.
+  async function artwork(id) {
+    const signal = AbortSignal.timeout(4000)
+    const entries = await call('/config', { signal })
+    const root = Object.keys(entries).find(key => Array.isArray(entries[key]?.pets)
+      && entries[key].pets.some(pet => pet?.id === id))
+    if (!root) return { ok: false }
+
+    async function image(path) {
+      const url = new URL(prefix + path, getOrigin())
+      if (!loopback(url)) return null
+      const res = await fetch(url, { redirect: 'error', signal })
+      const mime = res.headers.get('content-type')?.split(';')[0]
+      const limit = 512 * 1024
+      if (!res.ok || !res.body || !/^image\/(png|jpeg|webp|gif)$/.test(mime)
+        || Number(res.headers.get('content-length')) > limit) {
+        await res.body?.cancel()
+        return null
+      }
+      const chunks = []
+      let size = 0
+      for await (const chunk of res.body) {
+        size += chunk.length
+        if (size > limit) return null
+        chunks.push(chunk)
+      }
+      return size ? 'data:' + mime + ';base64,' + Buffer.concat(chunks).toString('base64') : null
+    }
+
+    const avatar = await image('/logo?root=' + encodeURIComponent(root))
+    // For the stock pet, prefer the transparent sticker to the logo with embedded text.
+    if (root === 'main' && (!avatar || avatar === await image('/logo'))) {
+      const sticker = await image('/pic/notify-done.png')
+      if (sticker) return { ok: true, image: sticker }
+    }
+    return avatar ? { ok: true, image: avatar } : { ok: false }
+  }
+
   async function isBusy(petId, signal) {
     const state = await call('/state', { signal })
     const lock = Object.hasOwn(state.pets ?? {}, petId) ? state.pets[petId]?.lock?.data : null
@@ -78,5 +116,5 @@ export function createPetActions(getOrigin) {
     }
   }
 
-  return { isBusy, say, watch }
+  return { isBusy, say, watch, artwork }
 }

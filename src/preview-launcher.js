@@ -23,7 +23,7 @@ function isFile(path) {
 
 export function createPreviewLauncher({
   onClose = () => {}, onObservation = () => {}, onSelection = () => {}, onTargetLost = () => {},
-  onManualStop = () => {},
+  onManualStop = () => {}, onRequest = async () => unavailable,
 } = {}) {
   let child = null
   let starting = null
@@ -65,6 +65,13 @@ export function createPreviewLauncher({
               && ['active', 'paused', 'stopped'].includes(reply.state)
               && (reply.state !== 'active' || typeof reply.focus === 'string')) {
               onObservation(reply)
+            } else if (reply?.event === 'preview-request' && typeof reply.requestId === 'string') {
+              const respond = (result) => {
+                if (peer === channel && !peer.destroyed) {
+                  peer.write(JSON.stringify({ replyTo: reply.requestId, result }) + '\n')
+                }
+              }
+              void onRequest(reply.action, reply.payload).then(respond, () => respond(unavailable))
             } else if (reply?.event === 'target-selection') {
               onSelection(reply.key)
             } else if (reply?.event === 'target-lost') {
@@ -127,7 +134,8 @@ export function createPreviewLauncher({
           if (key.toUpperCase() === 'ELECTRON_RUN_AS_NODE') delete env[key]
         }
         try {
-          launched = spawn(electron, [previewApp], { env, windowsHide: true, stdio: 'ignore' })
+          // SW_HIDE from windowsHide can suppress the first show() of the Electron window.
+          launched = spawn(electron, [previewApp], { env, stdio: 'ignore' })
           child = launched
           launched.once('exit', stop)
           launched.once('error', stop)
@@ -218,11 +226,11 @@ export function createPreviewLauncher({
     const send = (state, text, at) => {
       void command('observation-record', { record: { frameId, mode, state, text, at } })
     }
-    send('sent', '', Date.now())
+    send('requesting', '', Date.now())
     let finished = false
     return (state, text = '', at = Date.now()) => {
       if (finished) return
-      finished = true
+      if (state !== 'received') finished = true
       send(state, text, at)
     }
   }
@@ -234,7 +242,10 @@ export function createPreviewLauncher({
       disposed = true
       dismiss()
     },
-    capture: (key, destination, signal) => command('capture', { key, destination }, signal),
+    menuSnapshot: (key, signal) => command('menu-snapshot', { key }, signal),
+    finishMenuLook: (snapshotId) => command('menu-finished', { snapshotId }),
+    capture: (key, destination, signal, snapshotId) => command('capture', { key, destination, snapshotId }, signal),
+    updateDefaults: (options) => command('defaults', { options }),
     confirmCapture: (key, signal) => command('capture-confirm', { key }, signal),
     controlObservation: (action, signal) => channel
       ? command('observe-control', { action }, signal)
