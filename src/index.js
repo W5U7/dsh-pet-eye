@@ -3,6 +3,9 @@ import { createPetActions } from './pet-menu.js'
 import { createPreviewLauncher } from './preview-launcher.js'
 import { createLook } from './look.js'
 import { createObserver, defaultRequestIntervalMs } from './observe.js'
+import { createControlSettings, requestIntervalsMs, validOptions } from './control-settings.js'
+import { managePersonas } from './personas.js'
+import shortcuts from '../preview/shortcuts.cjs'
 import { describeVision, resolveVision, saveVision, visionDestination } from './vision.js'
 
 export const name = 'dsh-pet-eyes'
@@ -14,23 +17,23 @@ const observationSlot = 'dsh-pet-eyes/observation'
 const bindingKeyPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const observationActions = new Map([
   ['开始观察', 'start'],
+  ['暂停 / 继续观察', 'pause'],
   ['停止观察', 'stop'],
   ['观察状态', 'status'],
   ['更换观察窗口', 'choose'],
-  ['打开窗口预览', 'preview'],
+  ['打开观察窗', 'preview'],
   ['看一下', 'look'],
 ])
 const confirmationMessage = '需要重新确认。请在桌宠菜单选择「更换观察窗口」。'
 const observationActionErrors = {
-  'selection-required': '请先通过「打开窗口预览」选择要观察的窗口。',
+  'selection-required': '请先通过「打开观察窗」选择要观察的窗口。',
   'vision-required': '请先在 DSH「桌宠观察」中配置视觉模型。',
   'capture-unavailable': '未能采集目标窗口，请重新预览或更换窗口。',
-  closed: '目标窗口已关闭，请打开窗口预览重新选择。',
+  closed: '目标窗口已关闭，请打开观察窗重新选择。',
   minimized: '目标窗口已最小化，请恢复后再开始观察。',
   paused: '本次启动已中止，可查看当前观察状态。',
   'confirmation-required': confirmationMessage,
 }
-const requestIntervalsMs = [10_000, defaultRequestIntervalMs, 120_000, 300_000, 600_000, 1_200_000, 1_800_000]
 
 function sendJson(response, statusCode, payload) {
   response.writeHead(statusCode, {
@@ -71,8 +74,10 @@ function describeObservation(action, result) {
     return observationActionErrors[result.reason] ?? '暂时无法操作桌宠观察，请重试。'
   }
   const showTitle = action === 'status'
+  if (result.state === 'held') return '已手动暂停，切回窗口也不会自动继续。'
   const name = result.title?.replace(/\s+/g, ' ').trim().slice(0, 80)
   const title = name ? '「' + name + '」' : '所选窗口'
+  if (result.following) return result.state === 'active' ? '正在跟随前台窗口。' : '跟随已开启，等待可用的前台窗口。'
   if (result.state === 'active') return showTitle ? '正在观察' + title + '。' : '开始观察啦。'
   if (result.state === 'paused') return showTitle ? '观察已暂停，切回' + title + '后继续。' : '切回选中的窗口就开始观察。'
   if (result.state === 'confirmation-required') return confirmationMessage
@@ -90,6 +95,7 @@ export function apply(ctx, config = {}) {
   let stopMenu = null
   let disposed = false
   let selectedKey = null
+  let following = false
   let confirmationRequired = false
   let pendingStop = null
   let stopVersion = 0
@@ -106,10 +112,11 @@ export function apply(ctx, config = {}) {
       preferences.compareFrames = saved?.compareFrames === true
     }).catch(() => {})
   const resolve = () => resolveVision(ctx)
+  const controls = createControlSettings(credentials, preferences)
   const preview = createPreviewLauncher({
     onSelection: (key) => {
       if (!stopMenu || disposed || (key !== null && (typeof key !== 'string' || !bindingKeyPattern.test(key)))) return
-      selectedKey = key
+      selectWindow(key)
       confirmationRequired = false
       look.cancel()
     },
@@ -118,18 +125,54 @@ export function apply(ctx, config = {}) {
       requireConfirmation()
     },
     onClose: () => {
-      selectedKey = null
+      following = false
+      selectWindow(null)
       confirmationRequired = false
       look.cancel()
       observer.stop()
     },
     onObservation: (event) => {
-      if (stopMenu && !pendingStop) observer.update(event)
+      if (!stopMenu || pendingStop) return
+      following = event.state !== 'stopped' && event.following === true
+      observer.update(event)
     },
     onManualStop: () => {
+      following = false
       stopVersion++
       look.cancel()
       observer.stop()
+    },
+    async onRequest(action, data) {
+      if (!stopMenu || disposed) return { ok: false }
+      if (action === 'pet-art') return pet.artwork(petId).catch(() => ({ ok: false }))
+      if (action === 'personas') return managePersonas(credentials, data)
+      if (action === 'defaults') return controls.describe()
+      if (action === 'save-defaults') {
+        if (!validOptions(data)) return { ok: false }
+        const { requestIntervalMs, compareFrames } = data
+        await savePreferences({ requestIntervalMs, compareFrames })
+        const updated = controls.describe()
+        if (updated.followsDefault) observer.cancelPending()
+        return updated
+      }
+      if (action === 'shortcuts') return { ok: true, shortcuts: await controls.shortcuts() }
+      if (action === 'save-shortcuts' && shortcuts.validShortcuts(data)) {
+        await controls.saveShortcuts(data)
+        return { ok: true }
+      }
+      if (!selectedKey || data?.key !== selectedKey || confirmationRequired) return { ok: false }
+      if (action === 'options') return controls.describe()
+      if (action === 'save-options') {
+        const result = controls.save(data.key, data.options)
+        if (result.ok) observer.cancelPending()
+        return result
+      }
+      if (action === 'look' && !pendingStop && typeof data.snapshotId === 'string' && bindingKeyPattern.test(data.snapshotId)) {
+        const result = await look.run(petId, data.key, data.snapshotId)
+        if (result?.reason === 'confirmation-required' && data.key === selectedKey) requireConfirmation()
+        return { ok: true }
+      }
+      return { ok: false }
     },
   })
   const look = createLook({ resolve, preview, pet })
@@ -137,23 +180,27 @@ export function apply(ctx, config = {}) {
     resolve, preview, pet, petId,
     manualActive: look.isActive,
     enabled: () => Boolean(stopMenu),
-    getRequestIntervalMs: () => preferences.requestIntervalMs,
-    getCompareFrames: () => preferences.compareFrames,
+    getRequestIntervalMs: () => controls.effective().requestIntervalMs,
+    getCompareFrames: () => controls.effective().compareFrames,
   })
 
+  function selectWindow(key) {
+    selectedKey = key
+    controls.select(key)
+  }
+
   function savePreferences(patch) {
-    Object.assign(preferences, patch)
-    const snapshot = { ...preferences }
-    const write = pendingWrite.then(() => credentials.modifyRecord(observationSlot, () => ({
-      kind: 'grant',
-      payload: snapshot,
-    })))
+    const write = pendingWrite.then(async () => {
+      const snapshot = { ...preferences, ...patch }
+      await credentials.modifyRecord(observationSlot, () => ({ kind: 'grant', payload: snapshot }))
+      Object.assign(preferences, patch)
+    })
     pendingWrite = write.catch(() => {})
     return write
   }
 
   function requireConfirmation() {
-    selectedKey = null
+    selectWindow(null)
     confirmationRequired = true
     look.cancel()
     observer.stop()
@@ -167,6 +214,7 @@ export function apply(ctx, config = {}) {
 
   async function stopFromMenu(signal) {
     stopVersion++
+    following = false
     const stopping = preview.controlObservation('stop', signal)
     pendingStop = stopping
     observer.stop()
@@ -174,7 +222,7 @@ export function apply(ctx, config = {}) {
     try {
       const result = await stopping
       if (!result.ok && pendingStop === stopping && !signal.aborted) {
-        selectedKey = null
+        selectWindow(null)
         confirmationRequired = false
         preview.dismiss()
       }
@@ -191,14 +239,36 @@ export function apply(ctx, config = {}) {
       while (pendingStop) await pendingStop
       if (session !== stopMenu || version !== stopVersion) return
     }
+    if (following && action === 'start') return pet.say(id, '已开启跟随前台。', signal)
+    if (following && action === 'look') return pet.say(id, '请先选择固定窗口，再让我看一下。', signal)
+    if ((action === 'look' || action === 'start') && !selectedKey) {
+      const destination = visionDestination(await describeVision(ctx))
+      if (session !== stopMenu || version !== stopVersion) return
+      if (!(await preview.chooseTarget(destination, signal)).ok) {
+        await pet.say(id, observationActionErrors['selection-required'], signal)
+      }
+      return
+    }
     if (action === 'look') {
       if (confirmationRequired) return pet.say(id, confirmationMessage, signal)
       const key = selectedKey
       if (!key) return pet.say(id, observationActionErrors['selection-required'], signal)
-      const result = await look.run(id, key)
-      if (result?.reason === 'confirmation-required' && session === stopMenu && selectedKey === key) {
-        requireConfirmation()
-        return pet.say(id, confirmationMessage, signal)
+      const pinned = await preview.menuSnapshot(key, signal)
+      if (!pinned.ok || !bindingKeyPattern.test(pinned.snapshotId)) {
+        if (session === stopMenu && version === stopVersion) {
+          await preview.notify('请在观察窗确认本机快照，再点「看一下」。', true)
+        }
+        return
+      }
+      try {
+        if (session !== stopMenu || version !== stopVersion || selectedKey !== key) return
+        const result = await look.run(id, key, pinned.snapshotId)
+        if (result?.reason === 'confirmation-required' && session === stopMenu && selectedKey === key) {
+          requireConfirmation()
+          return pet.say(id, confirmationMessage, signal)
+        }
+      } finally {
+        await preview.finishMenuLook(pinned.snapshotId)
       }
       return
     }
@@ -211,7 +281,7 @@ export function apply(ctx, config = {}) {
       message = '暂时无法打开窗口选择，请重试。'
     } else if (action === 'preview') {
       if ((await openPreview(session)).ok) return
-      message = '暂时无法打开窗口预览，请重试或检查桌宠设置。'
+      message = '暂时无法打开观察窗，请重试或检查桌宠设置。'
     } else {
       const result = action === 'stop' ? await stopFromMenu(signal)
         : confirmationRequired ? { ok: true, state: 'confirmation-required' }
@@ -233,9 +303,10 @@ export function apply(ctx, config = {}) {
     }
     const stop = stopMenu
     stopMenu = null
+    following = false
     stop()
     pendingStop = null
-    selectedKey = null
+    selectWindow(null)
     confirmationRequired = false
     look.cancel()
     observer.stop()
@@ -294,6 +365,7 @@ export function apply(ctx, config = {}) {
               if (key === 'enabled') setObservation(value)
               if (key === 'compareFrames') observer.cancelPending()
               await saving
+              if (key !== 'enabled') void preview.updateDefaults(controls.describe())
             }
             return sendJson(response, 200, {
               ok: true, enabled: Boolean(stopMenu),
