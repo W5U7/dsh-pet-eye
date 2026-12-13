@@ -60,6 +60,12 @@ try {
         events.ObservationRecord({ ...record, state: 'reply', text: '回复 ' + mock.sent.length })
         return { ok:true }
       },
+      follow: async (session, ids) => {
+        mock.session = session
+        mock.allowed = ids
+        events.Observation({ session, following:true, state:'paused', focus:null })
+        return { ok:true }
+      },
       observe: async session => {
         mock.session = session
         events.Observation({ session, state:'paused', focus:null })
@@ -219,6 +225,64 @@ try {
   await page.click('#unbind')
   assert.equal(await page.isVisible('#pick'),true)
   assert.equal(await page.evaluate(()=>mock.key),null)
+  await page.click('#pick')
+  await page.click('#follow')
+  await page.mouse.move(0,0)
+  await screenshot('follow')
+  await page.selectOption('#follow-scope','selected')
+  assert.equal(await page.isDisabled('#follow-start'),true)
+  await page.click('#windows [data-id=one]')
+  await page.click('#windows [data-id=two]')
+  await page.mouse.move(0,0)
+  await screenshot('follow-limit')
+  await page.setViewportSize({width:530,height:390})
+  await screenshot('follow-small')
+  await page.click('#follow-start')
+  await page.waitForFunction(()=>window.mock.allowed?.length===2)
+  assert.deepEqual(await page.evaluate(()=>mock.allowed),['one','two'])
+  assert.equal(await page.isVisible('#look'),false)
+  assert.equal(await text('state'),'等待前台')
+  await page.setViewportSize({width:780,height:590})
+  await screenshot('follow-waiting')
+  const switchTo = async id => page.evaluate(async id=>{
+    mock.events.Observation({session:mock.session,state:'paused',focus:null,following:true})
+    mock.events.Observation({session:mock.session,state:'active',focus:id,following:true,
+      source:{id,owner:id,key:id,title:id==='one'?'海风来信 · 浏览器':'项目开发 · 编辑器'}})
+    const sample=await window.captureForObservation(id,{sendImage:true,compareFrames:true})
+    return sample.ok && !sample.jpeg
+  },id)
+  assert.equal(await switchTo('one'),true)
+  assert.equal(await text('state'),'正在跟随')
+  assert.match(await text('target-name'),/海风来信/)
+  await page.evaluate(()=>{mock.delay=240; mock.stale=window.captureForObservation('one',{sendImage:true,compareFrames:true})})
+  await page.waitForTimeout(50)
+  await page.evaluate(()=>{mock.delay=0})
+  assert.equal(await switchTo('two'),true)
+  assert.equal(await page.evaluate(async()=>(await mock.stale).ok),false)
+  assert.match(await text('target-name'),/项目开发/)
+  assert.equal(await page.evaluate(async()=>{
+    const sample=await window.captureForObservation('two',{sendImage:true,compareFrames:true})
+    return sample.beforeScope?.focus==='two' && sample.scope.focus==='two' && !!sample.jpeg
+  }),true)
+  await screenshot('following')
+  await page.click('#pause')
+  assert.equal(await text('state'),'手动暂停')
+  assert.equal(await page.evaluate(async()=> (await window.captureForObservation('two',{})).ok),false)
+  await page.click('#pause')
+  assert.equal(await switchTo('one'),true)
+  await page.click('#stop')
+  assert.equal(await page.isVisible('#frame'),false)
+  assert.equal(await page.isVisible('#pick'),true)
+  await page.click('#pick')
+  await page.click('#follow')
+  await page.click('#follow-start')
+  await page.waitForFunction(()=>mock.allowed===null && !!mock.session)
+  await page.click('#target')
+  await page.click('#fixed')
+  await page.click('#windows [data-id=one]')
+  await page.waitForSelector('#frame:visible')
+  assert.equal(await page.evaluate(()=>mock.session),null)
+  assert.equal(await page.isVisible('#look'),true)
   assert.deepEqual(errors,[])
   console.log('Browser interaction checks passed')
 } finally {

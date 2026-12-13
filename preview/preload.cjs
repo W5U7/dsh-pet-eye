@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('windowPreview', {
   onDefaults: (handler) => ipcRenderer.on('eyes:defaults', (_event, options) => handler(options)),
   capture: (id, owner, key, focus, maxEdge) => ipcRenderer.invoke('eyes:capture', id, owner, key, focus, maxEdge),
   observe: (session, id, owner, key) => ipcRenderer.invoke('eyes:observe', session, id, owner, key),
+  follow: (session, ids) => ipcRenderer.invoke('eyes:follow', session, ids),
   pause: (session, held) => ipcRenderer.invoke('eyes:pause', session, held),
   stopObservation: (session, reason) => ipcRenderer.invoke('eyes:stop-observation', session, reason),
   onCloseRequest: (handler) => ipcRenderer.on('eyes:preview-close-request', () => handler()),

@@ -39,7 +39,7 @@
           <div><img src="assets/whale-glasses.png" width="58" height="58" alt=""></div>
         </div>
         <h2 id="status" role="status">正在读取窗口列表…</h2>
-        <p id="hint">选窗后先在本机预览，确认后再发送给桌宠。</p>
+        <p id="hint">固定一个窗口，或跟随当前使用的窗口。</p>
         <div class="buttons">
           <button id="retry" type="button" class="" hidden>重新连接</button>
           <button id="pick" type="button" class="primary" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M7 6.5h.1M10 6.5h.1"/></svg>选择窗口</button>
@@ -77,12 +77,27 @@
       <h2 id="picker-title">选择窗口</h2>
       <button id="refresh" type="button" class="quiet" title="刷新窗口列表" aria-label="刷新窗口列表"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-2 7M20 4v6h-6"/></svg></button>
     </div>
+    <div id="modes" role="group" aria-label="观察方式">
+      <button type="button" class="quiet" id="fixed" aria-pressed="true">固定窗口</button>
+      <button type="button" class="quiet" id="follow" aria-pressed="false">跟随前台</button>
+    </div>
+    <div id="follow-settings" hidden>
+      <p>点击或 Alt+Tab 切换，停留 1.2 秒后跟随。首帧仅在本机比对。</p>
+      <label class="field">跟随范围
+        <select id="follow-scope">
+          <option value="all">全部可用窗口</option>
+          <option value="selected">仅勾选的窗口</option>
+        </select>
+      </label>
+    </div>
     <input type="search" id="search" aria-label="搜索窗口" placeholder="搜索窗口标题" autocomplete="off" autofocus>
     <div id="windows" role="group" aria-label="可选窗口"></div>
     <p id="picker-status" role="status"></p>
+    <p id="follow-disclosure" hidden></p>
     <footer>
       <button type="button" class="quiet" id="unbind">取消选窗</button>
       <button type="button" data-close>取消</button>
+      <button type="button" id="follow-start" class="primary" hidden>开始跟随</button>
     </footer>
   </dialog>
 

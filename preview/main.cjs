@@ -6,6 +6,7 @@ const { createConnection } = require('node:net')
 const { promisify } = require('node:util')
 const { app, BrowserWindow, Menu, Tray, desktopCapturer, globalShortcut, ipcMain, nativeTheme, session } = require('electron')
 const { createShortcuts } = require('./shortcuts.cjs')
+const { watchForeground } = require('./foreground.cjs')
 
 const execFileAsync = promisify(execFile)
 const stateExecutable = join(__dirname, '..', 'native', 'bin', 'window-state.exe')
@@ -98,9 +99,12 @@ function requestHost(action, payload) {
 
 function publishObservation(current, state, reason) {
   previewTray?.setToolTip(observationLabel())
-  const message = { event: 'observation', session: current.session, focus: current.focus, state, reason }
+  const message = { event: 'observation', session: current.session, focus: current.focus, state, reason,
+    following: Boolean(current.following) }
   if (previewWindow && !previewWindow.isDestroyed()) {
-    previewWindow.webContents.send('eyes:observation-change', message)
+    // Window titles and handles stay in the local preview process.
+    const source = current.following && current.focus ? current.binding : null
+    previewWindow.webContents.send('eyes:observation-change', { ...message, source })
   }
   publishControl(message)
 }
@@ -108,12 +112,15 @@ function publishObservation(current, state, reason) {
 function stopObservation(current, reason) {
   if (!current || observation !== current) return
   observation = null
+  current.monitor?.close()
   current.focus = null
   publishObservation(current, 'stopped', reason)
 }
 
 function observationLabel() {
   if (!observation) return '桌宠观察 · 未在陪看'
+  if (observation.following) return '桌宠观察 · 跟随前台 · ' +
+    (observation.held ? '手动暂停' : observation.focus ? '正在陪看' : '等待可用窗口')
   return '桌宠观察 · ' + (observation.held ? '手动暂停' : observation.focus ? '正在陪看' : '等待切回窗口')
 }
 
@@ -228,6 +235,14 @@ async function validateBinding(key, focus) {
   const peer = controlSocket
   const current = observation
   if (!peer || peer.destroyed) return failure('unavailable')
+  if (current?.following) {
+    const source = current.binding
+    if (!key || key !== source?.key || !focus || current.focus !== focus || current.held) return failure('paused')
+    const valid = await current.monitor.verify(source)
+    if (!valid || current !== observation || current.focus !== focus || current.binding !== source ||
+      peer !== controlSocket || peer.destroyed) return failure('paused')
+    return { ok: true, binding: source, status: { state: 'ready', foreground: true }, peer }
+  }
   if (!key || binding?.key !== key || binding.ended || binding.watcher.exitCode !== null) {
     return failure('confirmation-required')
   }
@@ -256,6 +271,55 @@ async function startObservation(sessionId, id, owner, key) {
   const current = { session: sessionId, binding, focus: null, held: false }
   observation = current
   syncObservation(binding, true)
+  return { ok: true }
+}
+
+function resumeFollowing(current) {
+  const child = spawn(stateExecutable, ['--follow'], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
+  const monitor = watchForeground({
+    child,
+    async resolveSource(handle, owner) {
+      if (current.permitted && current.permitted.get(handle) !== owner) return null
+      const source = (await windowSources()).find(item => sourceIdPattern.exec(item.id)?.[1] === handle)
+      if (!source || /^(?:DeepSeek Harness|DSH|桌宠观察)(?:$|\s|[·-])/i.test(source.name)) return null
+      return { id: source.id, title: source.name, key: randomUUID() }
+    },
+    onChange(binding, reason) {
+      if (observation !== current || current.monitor !== monitor || current.held) return
+      current.binding = binding
+      current.focus = binding ? randomUUID() : null
+      publishObservation(current, binding ? 'active' : 'paused', reason)
+    },
+    onFailure() {
+      if (current.monitor === monitor) stopObservation(current, 'follow-unavailable')
+    },
+  })
+  current.monitor = monitor
+  publishObservation(current, 'paused', 'waiting')
+}
+
+async function startFollowing(sessionId, ids) {
+  if (!controlSocket || controlSocket.destroyed || targetBinding || pendingBinding || observation ||
+      typeof sessionId !== 'string' || !sessionId || (ids !== null &&
+        (!Array.isArray(ids) || !ids.length || ids.some(id => !listed.has(id))))) return failure('unavailable')
+  const attempt = observationAttempt = { sessionId }
+  const permitted = ids === null ? null : new Map()
+  if (permitted) {
+    for (const id of new Set(ids)) {
+      const handle = sourceIdPattern.exec(id)?.[1]
+      const status = await windowState(id)
+      if (attempt !== observationAttempt) return failure('paused')
+      if (!handle || !status.owner) {
+        observationAttempt = null
+        return failure('confirmation-required')
+      }
+      permitted.set(handle, status.owner)
+    }
+  }
+  if (attempt !== observationAttempt || targetBinding || pendingBinding || observation || quitting) return failure('paused')
+  observationAttempt = null
+  const current = observation = { session: sessionId, following: true, permitted, binding: null, focus: null, held: false }
+  resumeFollowing(current)
   return { ok: true }
 }
 
@@ -393,12 +457,20 @@ const ready = app.whenReady().then(() => {
   })
 
   registerIpc('eyes:observe', startObservation)
+  registerIpc('eyes:follow', startFollowing)
   registerIpc('eyes:pause', (sessionId, held) => {
     const current = observation
     if (!current || current.session !== sessionId || typeof held !== 'boolean') return failure('unavailable')
     current.held = held
     current.focus = null
-    if (held) publishObservation(current, 'paused', 'manual')
+    if (held) {
+      if (current.following) {
+        current.monitor?.close()
+        current.monitor = null
+        current.binding = null
+      }
+      publishObservation(current, 'paused', 'manual')
+    } else if (current.following) resumeFollowing(current)
     else syncObservation(current.binding, true)
     return { ok: true }
   })
@@ -588,6 +660,7 @@ if (address && token) {
     quitting = true
     globalShortcut.unregisterAll()
     for (const finish of pendingRequests.values()) finish(failure('unavailable'))
+    observation?.monitor?.close()
     captureAbort.abort()
     channel.destroy()
     destroyPreviewTray()

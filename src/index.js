@@ -76,6 +76,7 @@ function describeObservation(action, result) {
   if (result.state === 'held') return '已手动暂停，切回窗口也不会自动继续。'
   const name = result.title?.replace(/\s+/g, ' ').trim().slice(0, 80)
   const title = name ? '「' + name + '」' : '所选窗口'
+  if (result.following) return result.state === 'active' ? '正在跟随前台窗口。' : '跟随已开启，等待可用的前台窗口。'
   if (result.state === 'active') return showTitle ? '正在观察' + title + '。' : '开始观察啦。'
   if (result.state === 'paused') return showTitle ? '观察已暂停，切回' + title + '后继续。' : '切回选中的窗口就开始观察。'
   if (result.state === 'confirmation-required') return confirmationMessage
@@ -93,6 +94,7 @@ export function apply(ctx, config = {}) {
   let stopMenu = null
   let disposed = false
   let selectedKey = null
+  let following = false
   let confirmationRequired = false
   let pendingStop = null
   let stopVersion = 0
@@ -122,15 +124,19 @@ export function apply(ctx, config = {}) {
       requireConfirmation()
     },
     onClose: () => {
+      following = false
       selectWindow(null)
       confirmationRequired = false
       look.cancel()
       observer.stop()
     },
     onObservation: (event) => {
-      if (stopMenu && !pendingStop) observer.update(event)
+      if (!stopMenu || pendingStop) return
+      following = event.state !== 'stopped' && event.following === true
+      observer.update(event)
     },
     onManualStop: () => {
+      following = false
       stopVersion++
       look.cancel()
       observer.stop()
@@ -205,6 +211,7 @@ export function apply(ctx, config = {}) {
 
   async function stopFromMenu(signal) {
     stopVersion++
+    following = false
     const stopping = preview.controlObservation('stop', signal)
     pendingStop = stopping
     observer.stop()
@@ -229,6 +236,8 @@ export function apply(ctx, config = {}) {
       while (pendingStop) await pendingStop
       if (session !== stopMenu || version !== stopVersion) return
     }
+    if (following && action === 'start') return pet.say(id, '已开启跟随前台。', signal)
+    if (following && action === 'look') return pet.say(id, '请先选择固定窗口，再让我看一下。', signal)
     if ((action === 'look' || action === 'start') && !selectedKey) {
       const destination = visionDestination(await describeVision(ctx))
       if (session !== stopMenu || version !== stopVersion) return
@@ -279,6 +288,7 @@ export function apply(ctx, config = {}) {
     }
     const stop = stopMenu
     stopMenu = null
+    following = false
     stop()
     pendingStop = null
     selectWindow(null)

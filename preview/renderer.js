@@ -18,6 +18,7 @@ const messages = {
   'confirmation-required': '窗口已失效，请重新选择。',
   'image-too-large': '快照过大，请缩小窗口后重试。',
   'options-unavailable': '未能读取偏好，请重新连接窗口。',
+  'follow-unavailable': '无法监听前台窗口，跟随已停止。请重新打开观察窗。',
   unavailable: '暂时无法完成操作，请重试。',
 }
 let destination = null
@@ -40,28 +41,33 @@ function updateControls() {
   const bound = selection?.target?.key
   const ready = Boolean(snapshot && bound && destination)
   const busy = Boolean(manual || stopping || selection?.loading)
-  const prefs = selection?.prefs
+  const following = watching?.following
+  const prefs = following ? watching.prefs : selection?.prefs
   const state = byId('state')
   state.textContent = watching
     ? watching.held ? '手动暂停' : watching.focus ? '正在陪看' : watching.seen ? '自动暂停' : '等待切回'
     : manual ? '正在查看' : selection?.loading ? '生成快照中' : snapshot ? '待命' : selection ? '等待重试' : ''
+  if (following && !watching.held) state.textContent = watching.focus ? '正在跟随' : '等待前台'
   state.dataset.tone = watching ? watching.focus ? 'live' : 'paused' : ''
   byId('observe-status').textContent = watching
     ? watching.held || watching.focus ? '' : watching.seen ? '切回所选窗口后自动继续。' : '切回所选窗口开始陪看，第一帧仅在本机比对。'
     : recentView ? '正在查看已发送的图片，切回本机快照后可再次发送。' : lastStatus
+  if (following) renderFollowing()
   byId('refresh').disabled = listing
-  byId('tools').hidden = !selection
-  byId('actions').hidden = !selection
-  byId('pick').hidden = Boolean(selection)
-  byId('preview').hidden = recentView || !snapshot
+  byId('tools').hidden = byId('actions').hidden = !selection && !following
+  byId('pick').hidden = Boolean(selection || following)
+  byId('look').hidden = Boolean(following)
+  byId('preview').hidden = Boolean(following || recentView || !snapshot)
   byId('preview').disabled = !bound || !prefs || busy
   byId('views').hidden = !recent
   byId('zoom').hidden = !snapshot && !recentView
   byId('options').disabled = Boolean(selection?.loading)
   byId('options').title = prefs ? '调整陪看偏好' : '调整全局默认偏好'
   const scope = byId('scope')
+  const range = !following ? '整窗 · 单次 1 张'
+    : watching.limit ? '限定 ' + watching.limit + ' 个窗口' : '全部可用窗口'
   scope.textContent = prefs
-    ? '整窗 · 单次 1 张 · 陪看 ' + (prefs.compareFrames ? '2' : '1') + ' 张，最短 ' + intervalText(prefs.requestIntervalMs)
+    ? range + ' · 陪看 ' + (prefs.compareFrames ? '2' : '1') + ' 张，最短 ' + intervalText(prefs.requestIntervalMs)
     : ''
   scope.title = scope.textContent
   byId('look').disabled = !ready || busy || recentView
@@ -141,6 +147,7 @@ function canRefresh() {
 }
 
 function updateTargetName() {
+  if (watching?.following) return
   const name = windows.find(item => item.id === selection?.id)?.label || '选择窗口'
   byId('target-name').textContent = name
   target.title = '更换窗口 · ' + name
@@ -163,12 +170,12 @@ async function loadWindows(automatic = false) {
       void api.selectionChanged(null)
     }
     updateTargetName()
-    if (!selection && ![messages.closed, messages['confirmation-required']].includes(statusLabel.textContent)) {
+    if (!selection && !watching?.following && ![messages.closed, messages['confirmation-required']].includes(statusLabel.textContent)) {
       statusLabel.textContent = windows.length ? '和桌宠一起看' : '打开一个应用后再选窗'
     }
   } catch {
     listError = true
-    if (!selection) statusLabel.textContent = '暂时无法读取窗口，请重新选窗'
+    if (!selection && !watching?.following) statusLabel.textContent = '暂时无法读取窗口，请重新选窗'
   } finally {
     listing = false
     if (byId('picker').open) renderWindows()
@@ -226,7 +233,7 @@ function showFailure(reason) {
 
 async function readFrame(current, focus, maxEdge) {
   const result = await api.capture(current.id, current.owner, current.target.key, focus, maxEdge)
-  if (selection !== current) return { ok: false, reason: 'paused' }
+  if (selection !== current && watching?.source !== current) return { ok: false, reason: 'paused' }
   if (!result.ok) return result
   if (result.key !== current.target.key) return { ok: false, reason: 'confirmation-required' }
   const bitmap = await createImageBitmap(new Blob([result.png], { type: 'image/png' }))
@@ -322,7 +329,8 @@ window.setVisionDestination = (next) => {
   const label = byId('destination')
   label.textContent = next ? next.model + ' · ' + new URL(next.endpoint).host : messages['vision-required']
   label.title = next ? '图片发往 ' + next.endpoint + ' · ' + next.model : ''
-  if (changed || selection) {
+  if (byId('picker').open) byId('picker').close()
+  if (changed || selection || watching?.following) {
     void stopWatching()
     clearRecent()
     manual = null
@@ -335,6 +343,64 @@ window.setVisionDestination = (next) => {
     notice.textContent = ''
   }
   updateControls()
+}
+
+function renderFollowing() {
+  const current = watching
+  const name = current.source?.title || (snapshot && '上次 · ' + current.lastTitle)
+  byId('target-name').textContent = '跟随前台' + (name ? ' · ' + name : '')
+  target.title = '切换观察目标'
+  target.setAttribute('aria-label', target.title)
+  byId('observe-status').textContent = !current.focus && snapshot
+    ? (current.held ? '跟随已暂停。' : '当前未采集。') + (recentView ? '这里显示最近发送的画面。' : '这里显示上次的本机快照。') : ''
+  if (snapshot) return
+  statusLabel.textContent = current.held ? '已暂停跟随' : current.captureFailed ? '此窗口暂时无法采集'
+    : current.focus ? '正在生成本机快照…' : '等待前台窗口'
+  byId('hint').textContent = current.held ? '点击「继续」后才会恢复观察。'
+    : current.limit ? '切换到已勾选的窗口，停留 1.2 秒开始观察。'
+      : '点击其他应用或按 Alt+Tab 切换，停留 1.2 秒开始观察。'
+}
+
+function clearFollowView() {
+  clearRecent()
+  clearSnapshot()
+  statusLabel.textContent = '和桌宠一起看'
+  byId('hint').textContent = '固定一个窗口，或跟随当前使用的窗口。'
+  updateTargetName()
+}
+
+async function startFollowing(ids) {
+  if (!destination || stopping) return
+  forgetSelection('等待前台窗口')
+  const current = watching = {
+    following: true, permitted: ids, limit: ids?.length ?? 0, session: crypto.randomUUID(), focus: null,
+    source: null, held: false, changing: true, changed: createFrameTracker(),
+  }
+  updateControls()
+  try {
+    const cleared = await api.selectionChanged(null)
+    if (!cleared.ok) throw new Error()
+    current.prefs = await api.defaults()
+    if (watching !== current) return
+    if (!current.prefs.ok) throw new Error()
+    const result = await api.follow(current.session, ids)
+    if (watching !== current) {
+      if (result.ok) void api.stopObservation(current.session)
+      return
+    }
+    if (!result.ok) {
+      await stopWatching()
+      notice.textContent = result.reason === 'confirmation-required'
+        ? '选择的窗口已失效，请重新勾选。' : messages['follow-unavailable']
+    }
+  } catch {
+    if (watching !== current) return
+    await stopWatching()
+    notice.textContent = messages['follow-unavailable']
+  } finally {
+    current.changing = false
+    updateControls()
+  }
 }
 
 async function startWatching() {
@@ -386,6 +452,7 @@ async function stopWatching(reason) {
   const current = watching
   if (!current) return { ok: true }
   watching = null
+  if (current.following) clearFollowView()
   discardComparison(current.session)
   updateControls()
   return api.stopObservation(current.session, reason).catch(() => ({ ok: false, reason: 'unavailable' }))
@@ -407,7 +474,12 @@ async function stopByUser(notifyHost = true) {
 api.onObservation((event) => {
   if (!watching || event.session !== watching.session) return
   if (event.state === 'stopped') {
+    const following = watching.following
     watching = null
+    if (following) {
+      clearFollowView()
+      if (event.reason === 'follow-unavailable') notice.textContent = messages[event.reason]
+    }
     discardComparison(event.session)
     if (event.reason === 'closed' || event.reason === 'confirmation-required') forgetSelection(messages[event.reason])
     else lastStatus = '陪看已停止。'
@@ -415,19 +487,36 @@ api.onObservation((event) => {
     watching.focus = event.focus
     watching.held = event.reason === 'manual'
     if (event.focus) watching.seen = true
-    if (watching.held) watching.changed = createFrameTracker()
+    if (watching.following) {
+      watching.source = event.focus && event.source
+        ? { ...event.source, target: { key: event.source.key } } : null
+      watching.changed = createFrameTracker()
+      watching.captureFailed = false
+      pendingFrames.clear()
+      if (watching.source) {
+        watching.lastTitle = watching.source.title
+        clearRecent()
+        clearSnapshot()
+      }
+    } else if (watching.held) watching.changed = createFrameTracker()
   }
   updateControls()
 })
 
 window.captureForObservation = async (focus, policy) => {
   const current = watching
-  if (!focus || current?.focus !== focus || !selection || manual || selection.loading) {
+  const source = current?.following ? current.source : selection
+  if (!focus || current?.focus !== focus || !source || manual || source.loading) {
     return { ok: false, reason: 'paused' }
   }
-  const result = await readFrame(selection, focus, 1600).catch(() => ({ ok: false, reason: 'capture-unavailable' }))
+  const result = await readFrame(source, focus, 1600).catch(() => ({ ok: false, reason: 'capture-unavailable' }))
   if (watching !== current || current.focus !== focus) return { ok: false, reason: 'paused' }
   if (!result.ok) {
+    if (current.following) {
+      current.captureFailed = result.reason === 'capture-unavailable'
+      updateControls()
+      return result
+    }
     if (['closed', 'confirmation-required', 'capture-unavailable'].includes(result.reason)) {
       void stopWatching(result.reason)
       if (result.reason === 'capture-unavailable') notice.textContent = '采集失败，已停止陪看。请刷新快照后重试。'
@@ -437,6 +526,13 @@ window.captureForObservation = async (focus, policy) => {
   }
   if (result.scope?.session !== current.session || result.scope.focus !== focus) return { ok: false, reason: 'paused' }
   const sample = current.changed(result.canvas, result.scope, policy)
+  if (current.following) {
+    const jpeg = sample?.jpeg ?? encodeFrameJpeg(result.canvas, true)
+    current.captureFailed = false
+    image.src = jpeg
+    snapshot = { at: Date.now(), size: result.canvas.width + ' × ' + result.canvas.height }
+    updateControls()
+  }
   result.canvas.width = 0
   return sample ? exportFrame(sample, sample.beforeJpeg ? current.session : null) : { ok: true }
 }
@@ -459,7 +555,7 @@ window.controlObservation = async (action) => {
   }
   const title = selection?.owner ? byId('target-name').textContent.replace(/\s+/g, ' ').trim().slice(0, 80) : null
   const state = watching ? watching.held ? 'held' : watching.focus ? 'active' : 'paused' : selection?.owner ? 'idle' : 'unselected'
-  return { ok: true, state, title }
+  return { ok: true, state, title, following: Boolean(watching?.following) }
 }
 
 api.onTargetLost((key) => {
@@ -467,7 +563,7 @@ api.onTargetLost((key) => {
 })
 api.onLookStatus((message) => { notice.textContent = message })
 api.onObservationRecord((record) => {
-  if (!selection || !record?.frameId || !Number.isFinite(record.at)) return
+  if ((!selection && !watching?.following) || !record?.frameId || !Number.isFinite(record.at)) return
   if (record.state === 'sent') {
     const frame = pendingFrames.get(record.frameId)
     if (!frame) return
@@ -487,7 +583,10 @@ api.onObservationRecord((record) => {
 })
 
 api.onDefaults((prefs) => {
-  if (selection?.prefs && prefs.key === selection.target.key) {
+  if (watching?.following) {
+    watching.prefs = prefs
+    updateControls()
+  } else if (selection?.prefs && prefs.key === selection.target.key) {
     selection.prefs = prefs
     updateControls()
   }
@@ -505,7 +604,8 @@ api.onShortcut(async (action) => {
   if (action === 'start' && watching) return
   await api.reveal()
   if (recentView) showFrame(false)
-  notice.textContent = action === 'pause' ? '请先开始陪看。' : !destination ? messages['vision-required']
+  notice.textContent = watching?.following && action === 'look' ? '请先切换到固定窗口，再使用「看一下」。'
+    : action === 'pause' ? '请先开始陪看。' : !destination ? messages['vision-required']
     : manual ? '上一张快照还在分析中。' : messages['selection-required']
 })
 

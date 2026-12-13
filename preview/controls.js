@@ -2,7 +2,43 @@ const picker = byId('picker')
 const search = byId('search')
 const results = byId('windows')
 
+const followScope = byId('follow-scope')
+const followStart = byId('follow-start')
+const permitted = new Set()
+let followMode = false
+
+function changeMode(follow) {
+  followMode = follow
+  picker.dataset.mode = follow ? 'follow' : 'fixed'
+  byId('fixed').setAttribute('aria-pressed', String(!follow))
+  byId('follow').setAttribute('aria-pressed', String(follow))
+  byId('follow-settings').hidden = followStart.hidden = byId('follow-disclosure').hidden = !follow
+  search.value = ''
+  renderWindows()
+}
+
+function describeFollow() {
+  const limited = followScope.value === 'selected'
+  followStart.disabled = stopping || !destination || (limited && (!permitted.size || listError))
+  byId('follow-disclosure').textContent = !destination ? messages['vision-required']
+    : (limited ? '已选 ' + permitted.size + ' 个窗口。' : '包括之后打开的窗口，可能含有私人内容。') +
+      '画面明显变化且达到间隔时，整窗截图会自动发往 ' + new URL(destination.endpoint).host + '。'
+}
+
 function renderWindows() {
+  const all = followMode && followScope.value === 'all'
+  byId('refresh').hidden = search.hidden = results.hidden = all
+  byId('unbind').hidden = followMode || !selection
+  if (followMode) {
+    if (!listError) {
+      for (const id of permitted) if (!windows.some(item => item.id === id)) permitted.delete(id)
+    }
+    describeFollow()
+  }
+  if (all) {
+    byId('picker-status').textContent = ''
+    return
+  }
   const query = search.value.trim().toLowerCase()
   const matches = listError ? [] : windows.filter(item => item.label.toLowerCase().includes(query))
   results.replaceChildren(...matches.map(({ id, label }) => {
@@ -11,32 +47,50 @@ function renderWindows() {
     button.type = 'button'
     button.title = label
     button.dataset.id = id
-    if (selection?.id === id) button.setAttribute('aria-current', 'true')
+    if (followMode) button.setAttribute('aria-pressed', String(permitted.has(id)))
+    else if (selection?.id === id) button.setAttribute('aria-current', 'true')
     const name = document.createElement('span')
     name.textContent = label
     button.append(name)
     button.onclick = () => {
+      if (followMode) {
+        if (permitted.has(id)) permitted.delete(id)
+        else permitted.add(id)
+        button.setAttribute('aria-pressed', String(permitted.has(id)))
+        describeFollow()
+        return
+      }
       picker.close()
       if (selection?.id !== id || !snapshot) void chooseWindow(id)
     }
     return button
   }))
-  byId('unbind').hidden = !selection
   byId('picker-status').textContent = listError ? '无法读取窗口列表，请刷新重试。'
     : !matches.length ? listing ? '正在读取窗口…' : query ? '没有匹配的窗口。' : '打开一个应用后点击刷新。'
-      : selection ? '更换窗口会停止陪看并清除当前快照和记录。' : '选中后仅在本机预览。'
+      : followMode ? '' : selection || watching ? '更换窗口会停止陪看并清除当前快照和记录。' : '选中后仅在本机预览。'
 }
 
 window.openTargetPicker = () => {
   if (closeDialog.open) return
   document.querySelector('dialog[open]')?.close()
-  search.value = ''
+  permitted.clear()
+  for (const id of watching?.permitted ?? []) permitted.add(id)
+  followScope.value = watching?.limit ? 'selected' : 'all'
   void loadWindows()
-  renderWindows()
+  changeMode(Boolean(watching?.following))
   picker.showModal()
-  search.focus()
+  if (!search.hidden) search.focus()
 }
 target.onclick = byId('pick').onclick = window.openTargetPicker
+byId('fixed').onclick = () => changeMode(false)
+byId('follow').onclick = () => changeMode(true)
+followScope.onchange = () => changeMode(true)
+followStart.onclick = () => {
+  if (!followMode || followStart.disabled) return
+  const ids = followScope.value === 'selected' ? [...permitted] : null
+  picker.close()
+  void startFollowing(ids)
+}
 byId('refresh').onclick = () => void loadWindows()
 byId('unbind').onclick = () => {
   picker.close()
@@ -147,6 +201,7 @@ function setupPreferences() {
       return
     }
     if (current?.prefs) current.prefs = result
+    else if (watching?.following) watching.prefs = result
     dialog.close()
     updateControls()
   }
